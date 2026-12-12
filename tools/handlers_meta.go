@@ -191,7 +191,7 @@ func (h *HandlerRegistry) archRecommend(ctx context.Context, args ArchRecommendA
 		return nil, fmt.Errorf("scanning codebase: %w", err)
 	}
 
-	customRules := h.loadCustomRules(path)
+	customRules, _ := h.loadCustomRules(path)
 	violations := detector.ValidateGraph(graph, customRules)
 	metrics := detector.ComputeMetrics(graph)
 	boundaries, _ := detector.DetectBoundaries(args.Path)
@@ -217,12 +217,18 @@ func (h *HandlerRegistry) archRecommend(ctx context.Context, args ArchRecommendA
 // could otherwise ship a rules file that downgrades their own violations.
 const inRepoRulesEnv = "RIDGE_ALLOW_INREPO_RULES"
 
+// rulesFileName is the custom-rules file read from the repo root.
+const rulesFileName = ".arch-rules.yaml"
+
 // loadCustomRules returns the parsed .arch-rules.yaml from the repo root, or
 // nil if no rules file exists, the opt-in env var is unset, or parsing fails.
-func (h *HandlerRegistry) loadCustomRules(repoPath string) *detector.RulesConfig {
-	rulesPath := filepath.Join(repoPath, ".arch-rules.yaml")
+// In the last two cases the file's rules did not run, so it also returns an
+// unchecked entry saying why; a missing file is not unchecked, there was
+// nothing to run.
+func (h *HandlerRegistry) loadCustomRules(repoPath string) (*detector.RulesConfig, []detector.Unchecked) {
+	rulesPath := filepath.Join(repoPath, rulesFileName)
 	if _, err := os.Stat(rulesPath); err != nil {
-		return nil
+		return nil, nil
 	}
 	if os.Getenv(inRepoRulesEnv) != "1" {
 		h.logger.Warn(
@@ -230,14 +236,19 @@ func (h *HandlerRegistry) loadCustomRules(repoPath string) *detector.RulesConfig
 			"path", rulesPath,
 			"env", inRepoRulesEnv,
 		)
-		return nil
+		return nil, rulesNotRun("ignored inside the analyzed repo; the server operator opts in with " + inRepoRulesEnv + "=1")
 	}
 	rules, err := detector.LoadRules(rulesPath)
 	if err != nil {
 		h.logger.Warn("failed to parse custom rules", "path", rulesPath, "error", err)
-		return nil
+		return nil, rulesNotRun(err.Error())
 	}
-	return rules
+	return rules, nil
+}
+
+// rulesNotRun builds the unchecked entry for a rules file that did not load.
+func rulesNotRun(reason string) []detector.Unchecked {
+	return []detector.Unchecked{{Check: "custom_rules", Subject: rulesFileName, Reason: reason}}
 }
 
 // filterRecommendations returns recs unchanged when category is empty, or only

@@ -66,22 +66,39 @@ var envSkipDirs = map[string]bool{
 // Returns nil when rootPath is empty or not a readable directory (synthetic
 // graphs in tests, snapshots restored from JSON).
 func CheckEnvironment(rootPath string) []Violation {
+	return CheckEnvironmentReport(rootPath).Violations
+}
+
+// CheckEnvironmentReport is CheckEnvironment plus the config files it found
+// but could not check: an unreadable go.mod or a tsconfig.json that does not
+// parse. Those are reported as unchecked, never as violations, since parse
+// validity is the compiler's job; but a clean result must not hide them.
+func CheckEnvironmentReport(rootPath string) ValidationReport {
 	if rootPath == "" {
-		return nil
+		return ValidationReport{}
 	}
 	info, err := os.Stat(rootPath)
 	if err != nil || !info.IsDir() {
-		return nil
+		return ValidationReport{}
 	}
 	c := &envChecker{root: rootPath}
 	_ = filepath.WalkDir(rootPath, c.visit)
-	return c.violations
+	return c.report
 }
 
-// envChecker accumulates environment violations during the config-file walk.
+// envChecker accumulates environment findings during the config-file walk.
 type envChecker struct {
-	root       string
-	violations []Violation
+	root   string
+	report ValidationReport
+}
+
+// skip records a config file whose check could not run.
+func (c *envChecker) skip(check string, file configFile, err error) {
+	c.report.Unchecked = append(c.report.Unchecked, Unchecked{
+		Check:   check,
+		Subject: relativizePath(string(file), c.root),
+		Reason:  err.Error(),
+	})
 }
 
 // visit prunes skipped directories and dispatches each recognized config
@@ -98,9 +115,9 @@ func (c *envChecker) visit(path string, d fs.DirEntry, err error) error {
 	}
 	switch d.Name() {
 	case "go.mod":
-		c.violations = append(c.violations, c.checkGoModReplacements(configFile(path))...)
+		c.report.Violations = append(c.report.Violations, c.checkGoModReplacements(configFile(path))...)
 	case "tsconfig.json":
-		c.violations = append(c.violations, c.checkTSConfig(configFile(path))...)
+		c.report.Violations = append(c.report.Violations, c.checkTSConfig(configFile(path))...)
 	}
 	return nil
 }
@@ -111,6 +128,7 @@ func (c *envChecker) visit(path string, d fs.DirEntry, err error) error {
 func (c *envChecker) checkGoModReplacements(file configFile) []Violation {
 	data, err := os.ReadFile(string(file))
 	if err != nil {
+		c.skip("go_mod_replace_target_missing", file, fmt.Errorf("could not read go.mod: %w", err))
 		return nil
 	}
 
@@ -193,8 +211,9 @@ type tsConfig struct {
 
 // checkTSConfig flags baseUrl and paths targets that don't exist on disk.
 func (c *envChecker) checkTSConfig(file configFile) []Violation {
-	cfg, ok := loadTSConfig(file)
-	if !ok {
+	cfg, err := loadTSConfig(file)
+	if err != nil {
+		c.skip("tsconfig_path_target_missing", file, err)
 		return nil
 	}
 	ctx := &tsContext{
@@ -208,19 +227,19 @@ func (c *envChecker) checkTSConfig(file configFile) []Violation {
 }
 
 // loadTSConfig reads and parses a tsconfig.json. tsconfig permits comments
-// and trailing commas (JSONC), so the bytes are stripped before parsing;
-// files that still fail to parse are skipped rather than reported — parse
-// validity is the compiler's job, not ridge's.
-func loadTSConfig(file configFile) (tsConfig, bool) {
+// and trailing commas (JSONC), so the bytes are stripped before parsing. A
+// file that still fails to parse is not a violation (parse validity is the
+// compiler's job, not ridge's); the caller reports its checks as unchecked.
+func loadTSConfig(file configFile) (tsConfig, error) {
 	var cfg tsConfig
 	data, err := os.ReadFile(string(file))
 	if err != nil {
-		return cfg, false
+		return cfg, fmt.Errorf("could not read tsconfig.json: %w", err)
 	}
 	if err := json.Unmarshal(jsonc.Strip(data), &cfg); err != nil {
-		return cfg, false
+		return cfg, fmt.Errorf("could not parse tsconfig.json: %w", err)
 	}
-	return cfg, true
+	return cfg, nil
 }
 
 // tsContext carries the per-tsconfig state that path checks resolve against.
