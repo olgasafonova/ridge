@@ -10,6 +10,7 @@ type analyzeResult struct {
 	ext   string // file extension (used to look up the analyzer signature)
 	nodes []*model.Node
 	edges []*model.Edge
+	err   error // non-nil when the analyzer failed on this file
 }
 
 // partitionForIncremental performs Phase 1.5: split walked files into work

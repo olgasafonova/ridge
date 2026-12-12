@@ -36,6 +36,41 @@ type DiffReport struct {
 	Changes     []DiffEntry  `json:"changes"`
 	MaxSeverity DiffSeverity `json:"max_severity"`
 	Summary     string       `json:"summary"`
+	// Coverage says what each side's scan covered and whether the two are
+	// directly comparable. Nil when the caller had no scan to describe.
+	Coverage *DiffCoverage `json:"coverage,omitempty"`
+}
+
+// NotComparable reports whether coverage was attached and found the two
+// scans not directly comparable. A report without coverage says nothing
+// either way, so it returns false.
+func (r *DiffReport) NotComparable() bool {
+	if r == nil || r.Coverage == nil {
+		return false
+	}
+	return !r.Coverage.Comparable
+}
+
+// ScanCoverage describes what one side of a diff actually scanned.
+type ScanCoverage struct {
+	// Recorded is false when no coverage was captured, such as a snapshot
+	// written before ridge recorded it. The other fields are then zero.
+	Recorded      bool     `json:"recorded"`
+	FilesAnalyzed int      `json:"files_analyzed"`
+	FilesFailed   int      `json:"files_failed"`
+	FailedFiles   []string `json:"failed_files,omitempty"` // sorted, relative to the scan root, capped
+	Truncated     bool     `json:"truncated"`
+}
+
+// DiffCoverage pairs both sides' coverage with a verdict. Comparable is false
+// when a change in the diff could come from the scans rather than the code:
+// a side was truncated, a side's coverage is unknown, or different files
+// failed to parse on each side. Reasons names each cause.
+type DiffCoverage struct {
+	Base       ScanCoverage `json:"base"`
+	Compare    ScanCoverage `json:"compare"`
+	Comparable bool         `json:"comparable"`
+	Reasons    []string     `json:"reasons,omitempty"`
 }
 
 // HasChanges returns true if any changes were detected.

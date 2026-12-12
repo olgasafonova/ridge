@@ -71,6 +71,7 @@ func (s *Scanner) analyzeSequential(ctx context.Context, toAnalyze []fileWork, a
 		nodes, edges, err := analyzeFile(s.analyzers[f.ext], ac.root, f.path)
 		if err != nil {
 			s.logger.Warn("Analyzer error", "path", f.path, "error", err)
+			ac.stats.recordFailure(ac.root, f.path)
 			continue
 		}
 		ac.stats.FilesAnalyzed++
@@ -104,6 +105,10 @@ func (s *Scanner) analyzeParallel(ctx context.Context, toAnalyze []fileWork, wor
 
 	truncated := false
 	for r := range resultCh {
+		if r.err != nil {
+			ac.stats.recordFailure(ac.root, r.path)
+			continue
+		}
 		ac.stats.FilesAnalyzed++
 		s.maybeUpdateState(ac.state, r.path, ac.sigByExt[r.ext], r.nodes, r.edges)
 		if !truncated && mergeNodesAndEdges(ac.graph, r.nodes, r.edges, ac.stats, ac.maxNodes) {
@@ -127,6 +132,9 @@ func (s *Scanner) worker(ctx context.Context, wg *sync.WaitGroup, root string, w
 		nodes, edges, err := analyzeFile(cloned[f.ext], root, f.path)
 		if err != nil {
 			s.logger.Warn("Analyzer error", "path", f.path, "error", err)
+			// Counted by the collector, which owns stats; workers must not
+			// touch them.
+			resultCh <- analyzeResult{path: f.path, ext: f.ext, err: err}
 			continue
 		}
 		resultCh <- analyzeResult{nodes: nodes, edges: edges, path: f.path, ext: f.ext}
