@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"github.com/olgasafonova/ridge/internal/detector"
 	"github.com/olgasafonova/ridge/internal/drift"
 	"github.com/olgasafonova/ridge/internal/safepath"
+	"github.com/olgasafonova/ridge/internal/scanner"
 )
 
 // =============================================================================
@@ -39,8 +41,10 @@ func (h *HandlerRegistry) archSnapshot(ctx context.Context, args ArchSnapshotArg
 		return nil, err
 	}
 
-	graph, _, err := h.scanPath(ctx, path, alias, args.ScanControl)
-	if err != nil {
+	// A truncated scan still yields a snapshot; its coverage records the
+	// truncation so a later arch_diff can say the baseline was partial.
+	result, err := h.cachedScan(ctx, path, alias, args.toScanOptions())
+	if err != nil && !errors.Is(err, scanner.ErrLimitReached) {
 		return nil, fmt.Errorf("scanning codebase: %w", err)
 	}
 
@@ -52,7 +56,8 @@ func (h *HandlerRegistry) archSnapshot(ctx context.Context, args ArchSnapshotArg
 		return nil, fmt.Errorf("invalid output file path: %w", err)
 	}
 
-	snap, err := drift.Save(graph, outFile, args.Label)
+	coverage := result.Coverage()
+	snap, err := drift.Save(result.Graph, outFile, args.Label, &coverage)
 	if err != nil {
 		return nil, fmt.Errorf("saving snapshot: %w", err)
 	}

@@ -15,7 +15,7 @@ func TestSaveAndLoad(t *testing.T) {
 	g.AddEdge(&model.Edge{Source: "svc:api", Target: "db:pg", Type: model.EdgeReadWrite, Label: "queries"})
 
 	outFile := filepath.Join(t.TempDir(), "arch.snapshot.json")
-	snap, err := Save(g, outFile, "v1.0")
+	snap, err := Save(g, outFile, "v1.0", nil)
 	if err != nil {
 		t.Fatalf("Save failed: %v", err)
 	}

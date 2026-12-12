@@ -19,10 +19,15 @@ type Snapshot struct {
 	Topology  string        `json:"topology"`
 	Nodes     []*model.Node `json:"nodes"`
 	Edges     []*model.Edge `json:"edges"`
+	// Coverage is what the scan behind the snapshot covered. Absent in
+	// snapshots written before ridge recorded it; BaselineCoverage then
+	// reports it as not recorded.
+	Coverage *model.ScanCoverage `json:"coverage,omitempty"`
 }
 
-// Save serializes a snapshot to a JSON file.
-func Save(graph *model.ArchGraph, outputFile, label string) (*Snapshot, error) {
+// Save serializes a snapshot to a JSON file. coverage may be nil when the
+// caller has no scan to describe, such as a graph built in a test.
+func Save(graph *model.ArchGraph, outputFile, label string, coverage *model.ScanCoverage) (*Snapshot, error) {
 	snap := &Snapshot{
 		Version:   "1",
 		Label:     label,
@@ -31,6 +36,7 @@ func Save(graph *model.ArchGraph, outputFile, label string) (*Snapshot, error) {
 		Topology:  string(graph.Topology),
 		Nodes:     graph.Nodes(),
 		Edges:     graph.Edges(),
+		Coverage:  coverage,
 	}
 
 	data, err := json.MarshalIndent(snap, "", "  ")
@@ -58,6 +64,15 @@ func Load(file string) (*Snapshot, error) {
 	}
 
 	return &snap, nil
+}
+
+// BaselineCoverage returns the snapshot's recorded coverage, or a coverage
+// with Recorded false when the snapshot predates coverage recording.
+func (s *Snapshot) BaselineCoverage() model.ScanCoverage {
+	if s.Coverage == nil {
+		return model.ScanCoverage{}
+	}
+	return *s.Coverage
 }
 
 // ToGraph reconstructs an ArchGraph from a snapshot.

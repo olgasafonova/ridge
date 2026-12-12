@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"sort"
 	"time"
 
 	"github.com/olgasafonova/ridge/internal/model"
@@ -73,6 +74,44 @@ type ScanStats struct {
 	NodesFound       int   `json:"nodes_found"`
 	EdgesFound       int   `json:"edges_found"`
 	DurationMs       int64 `json:"duration_ms"`
+	// FilesFailed counts files an analyzer returned an error for. Their nodes
+	// and edges are absent from the graph, so a diff against a scan where the
+	// same files parsed would report them as removed.
+	FilesFailed int `json:"files_failed,omitempty"`
+	// FailedFiles lists the first maxFailedListed failed files, relative to
+	// the scan root so two checkouts of one repo can be compared.
+	FailedFiles []string `json:"failed_files,omitempty"`
+}
+
+// maxFailedListed caps FailedFiles so a repo where a whole language fails
+// cannot bloat every response. FilesFailed keeps the full count.
+const maxFailedListed = 50
+
+// recordFailure counts a file the analyzer failed on and lists it while the
+// list is under its cap.
+func (st *ScanStats) recordFailure(root, path string) {
+	st.FilesFailed++
+	if len(st.FailedFiles) >= maxFailedListed {
+		return
+	}
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		rel = path
+	}
+	st.FailedFiles = append(st.FailedFiles, filepath.ToSlash(rel))
+}
+
+// Coverage reports what the scan covered, in the form drift reports carry.
+func (r *ScanResult) Coverage() model.ScanCoverage {
+	failed := append([]string(nil), r.Stats.FailedFiles...)
+	sort.Strings(failed)
+	return model.ScanCoverage{
+		Recorded:      true,
+		FilesAnalyzed: r.Stats.FilesAnalyzed,
+		FilesFailed:   r.Stats.FilesFailed,
+		FailedFiles:   failed,
+		Truncated:     r.Truncated,
+	}
 }
 
 // Scanner walks a codebase directory and delegates files to registered analyzers.

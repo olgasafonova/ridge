@@ -52,6 +52,7 @@ func (h *HandlerRegistry) archDiff(ctx context.Context, args ArchDiffArgs) (*mod
 	report := drift.Compare(baseline, result.Graph)
 	report.BaseRef = args.SnapshotFile
 	report.CompareRef = "current"
+	drift.AttachCoverage(report, snapshot.BaselineCoverage(), result.Coverage())
 	return report, nil
 }
 
@@ -84,31 +85,33 @@ func (h *HandlerRegistry) archDrift(ctx context.Context, args ArchDriftArgs) (*m
 	}
 
 	opts := args.toScanOptions()
-	baseGraph, baseCleanup, err := h.checkoutAndScan(ctx, commitScan{repoPath: path, hash: args.BaseRef, opts: opts}, "base")
+	baseScan, baseCleanup, err := h.checkoutAndScan(ctx, commitScan{repoPath: path, hash: args.BaseRef, opts: opts}, "base")
 	if err != nil {
 		return nil, err
 	}
 	defer baseCleanup()
 
-	headGraph, headCleanup, err := h.checkoutAndScan(ctx, commitScan{repoPath: path, hash: headRef, opts: opts}, "head")
+	headScan, headCleanup, err := h.checkoutAndScan(ctx, commitScan{repoPath: path, hash: headRef, opts: opts}, "head")
 	if err != nil {
 		return nil, err
 	}
 	defer headCleanup()
 
-	report := drift.Compare(baseGraph, headGraph)
+	report := drift.Compare(baseScan.Graph, headScan.Graph)
 	report.BaseRef = args.BaseRef
 	report.CompareRef = headRef
+	drift.AttachCoverage(report, baseScan.Coverage(), headScan.Coverage())
 	return report, nil
 }
 
 // checkoutAndScan checks out a git ref into a worktree and scans it with the
-// ref's scan options. Both refs of a drift get the same options, so the two
+// ref's scan options, returning the full result so the caller can report the
+// scan's coverage beside the diff. Both refs of a drift get the same options, so the two
 // graphs stay comparable. The returned cleanup must be deferred by the
 // caller. The worktree is transient (removed by cleanup), so the drift tools
 // stay readOnlyHint=true. role is used in error messages ("base" / "head") so failures point
 // at the right argument.
-func (h *HandlerRegistry) checkoutAndScan(ctx context.Context, ref commitScan, role string) (*model.ArchGraph, func(), error) {
+func (h *HandlerRegistry) checkoutAndScan(ctx context.Context, ref commitScan, role string) (*scanner.ScanResult, func(), error) {
 	worktree, cleanup, err := drift.CheckoutRef(ctx, ref.repoPath, ref.hash)
 	if err != nil {
 		return nil, nil, fmt.Errorf("checking out %s ref %s: %w", role, ref.hash, err)
@@ -118,7 +121,7 @@ func (h *HandlerRegistry) checkoutAndScan(ctx context.Context, ref commitScan, r
 		cleanup()
 		return nil, nil, fmt.Errorf("scanning %s ref: %w", role, err)
 	}
-	return scanned.Graph, cleanup, nil
+	return scanned, cleanup, nil
 }
 
 // =============================================================================
@@ -144,7 +147,7 @@ func (h *HandlerRegistry) archDriftExplain(ctx context.Context, args ArchDriftEx
 		return nil, err
 	}
 	return &ArchDriftExplainResult{
-		Narrative: drift.Narrate(report),
+		Narrative: drift.Explain(report),
 		Report:    report,
 	}, nil
 }

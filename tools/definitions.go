@@ -146,7 +146,7 @@ FAILS WHEN: the path does not exist or is outside the allowed scan roots.`,
 		Description: `Compare current code architecture against a stored baseline snapshot.
 USE WHEN the user wants to check if the code has drifted from the documented architecture.
 For comparing two git refs (branches/tags) instead, use arch_drift.
-Returns a diff report with added/removed/modified components and severity classification.
+Returns a diff report with added/removed/modified components and severity classification, plus coverage: what each side scanned and whether the two are directly comparable. When coverage.comparable is false, read coverage.reasons before trusting a removed component; a snapshot saved before coverage was recorded always reports this.
 WHY: Uses exact node ID matching, not fuzzy. Renamed packages or services appear as separate "removed" and "added" entries, not as "modified."
 FAILS WHEN: no baseline snapshot exists (run arch_snapshot first to create one), snapshot was saved for a different project directory.`,
 		Category: "drift",
@@ -160,7 +160,7 @@ FAILS WHEN: no baseline snapshot exists (run arch_snapshot first to create one),
 USE WHEN the user wants to compare architecture between git refs,
 like "how has the architecture changed since v1.0?"
 For comparing against a saved baseline snapshot, use arch_diff instead.
-Scans both refs and reports differences.
+Scans both refs and reports differences, plus coverage: files analyzed and failed on each side, and whether the diff is directly comparable. A file that parses on one ref and fails on the other shows up as removed or added components; coverage.reasons names that case.
 WHY: Checks out each ref independently, scans both, and diffs the resulting architecture graphs. Works with any valid git ref (branch name, tag, commit SHA).
 FAILS WHEN: directory is not a git repository, specified git ref doesn't exist (check branch/tag names with git branch -a or git tag).`,
 		Category: "drift",
@@ -174,7 +174,7 @@ FAILS WHEN: directory is not a git repository, specified git ref doesn't exist (
 USE WHEN the user wants a shareable plain-English drift summary for a PR description, standup, or changelog,
 like "summarize what changed between v1.0 and main" or "explain the drift from last release."
 For the structured JSON diff alone, use arch_drift instead.
-Returns both the narrative paragraph and the underlying drift report.
+Returns both the narrative paragraph and the underlying drift report. When the two scans are not directly comparable, the narrative opens with that caveat and its reasons.
 WHY: Templates the structured diff into prose grouped by node type, change kind, and severity. No LLM call; output is deterministic.
 FAILS WHEN: directory is not a git repository, specified git ref doesn't exist.`,
 		Category: "drift",

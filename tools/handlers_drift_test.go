@@ -65,7 +65,7 @@ func initDriftTestRepo(t *testing.T) (repoPath, firstCommit string) {
 func writeDriftSnapshot(t *testing.T, repoPath string) string {
 	t.Helper()
 	snapshotFile := filepath.Join(repoPath, "baseline.json")
-	if _, err := drift.Save(renderFixtureGraph(), snapshotFile, "baseline"); err != nil {
+	if _, err := drift.Save(renderFixtureGraph(), snapshotFile, "baseline", nil); err != nil {
 		t.Fatalf("drift.Save failed: %v", err)
 	}
 	return snapshotFile
@@ -138,6 +138,9 @@ func TestArchDiff_ComparesSnapshotAgainstCurrent(t *testing.T) {
 	if report.Summary == "" {
 		t.Error("expected a summary on the diff report")
 	}
+	// writeDriftSnapshot saves without coverage, as snapshots written before
+	// coverage existed do, so the diff must say the baseline is unknown.
+	assertNotComparableBecause(t, report, "base scan coverage was not recorded")
 }
 
 // TestArchDrift_RejectsBadInput covers the argument guards and the checkout
@@ -193,6 +196,9 @@ func TestArchDrift_ComparesTwoRefs(t *testing.T) {
 	if !report.HasChanges() {
 		t.Error("the second commit adds a package, so drift was expected")
 	}
+	// Both refs parse cleanly and neither scan hits a limit, so the diff
+	// reflects the code alone.
+	assertComparable(t, report)
 }
 
 // TestArchDrift_SameRefHasNoChanges is the control for the test above: diffing
@@ -219,16 +225,16 @@ func TestCheckoutAndScan(t *testing.T) {
 	h := NewHandlerRegistry(testLogger())
 
 	t.Run("scans the checked-out ref", func(t *testing.T) {
-		graph, cleanup, err := h.checkoutAndScan(context.Background(), commitScan{repoPath: repo, hash: firstCommit}, "base")
+		scanned, cleanup, err := h.checkoutAndScan(context.Background(), commitScan{repoPath: repo, hash: firstCommit}, "base")
 		if err != nil {
 			t.Fatalf("checkoutAndScan failed: %v", err)
 		}
 		defer cleanup()
 
-		if graph == nil {
+		if scanned == nil || scanned.Graph == nil {
 			t.Fatal("expected a graph from the scanned worktree")
 		}
-		if graph.NodeCount() == 0 {
+		if scanned.Graph.NodeCount() == 0 {
 			t.Error("the first commit holds a Go module, so the graph should have nodes")
 		}
 	})
@@ -342,5 +348,58 @@ func TestArchDriftTools_AcceptScanControlsOverTheWire(t *testing.T) {
 				t.Fatalf("%s rejected the call: %+v", tool, res.Content)
 			}
 		})
+	}
+}
+
+// TestArchDiff_FreshSnapshotIsComparable closes the loop: arch_snapshot now
+// records its scan's coverage, so diffing the unchanged tree against it must
+// come back comparable and clean.
+func TestArchDiff_FreshSnapshotIsComparable(t *testing.T) {
+	repo := t.TempDir()
+	writeTestFile(t, repo, "go.mod", "module example.com/app\n\ngo 1.22\n")
+	writeTestFile(t, repo, "cmd/api/main.go", "package main\n\nfunc main() {}\n")
+	snapshotFile := filepath.Join(repo, "baseline.snapshot.json")
+
+	h := NewHandlerRegistry(testLogger())
+	if _, err := h.archSnapshot(context.Background(), ArchSnapshotArgs{Path: repo, OutputFile: snapshotFile}); err != nil {
+		t.Fatalf("archSnapshot failed: %v", err)
+	}
+	report, err := h.archDiff(context.Background(), ArchDiffArgs{Path: repo, SnapshotFile: snapshotFile})
+	if err != nil {
+		t.Fatalf("archDiff failed: %v", err)
+	}
+	assertComparable(t, report)
+	if report.HasChanges() {
+		t.Errorf("unchanged tree should diff clean, got %v", report.Changes)
+	}
+}
+
+// assertComparable fails unless the report carries coverage for both sides
+// and calls the diff directly comparable.
+func assertComparable(t *testing.T, report *model.DiffReport) {
+	t.Helper()
+	if report.Coverage == nil {
+		t.Fatal("coverage missing from the diff report")
+	}
+	if !report.Coverage.Comparable {
+		t.Errorf("want comparable, got reasons %v", report.Coverage.Reasons)
+	}
+	if !report.Coverage.Base.Recorded {
+		t.Error("base coverage not recorded")
+	}
+	if report.Coverage.Compare.FilesAnalyzed == 0 {
+		t.Error("compare coverage counted no analyzed files")
+	}
+}
+
+// assertNotComparableBecause fails unless the report is marked not directly
+// comparable with a reason containing want.
+func assertNotComparableBecause(t *testing.T, report *model.DiffReport, want string) {
+	t.Helper()
+	if !report.NotComparable() {
+		t.Fatalf("want not comparable, got coverage %+v", report.Coverage)
+	}
+	if got := strings.Join(report.Coverage.Reasons, "; "); !strings.Contains(got, want) {
+		t.Errorf("reasons = %q; want %q", got, want)
 	}
 }

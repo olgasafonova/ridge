@@ -7,6 +7,24 @@ change tool arguments or result fields.
 
 ## [Unreleased]
 
+### Added
+
+- `arch_diff`, `arch_drift` and `arch_drift_explain` report `coverage`: files
+  analyzed and failed on each side, truncation, and whether the two scans are
+  directly comparable, with the reasons when they are not. A file that parsed
+  on one side and failed on the other used to show up as removed or added
+  components with nothing to say why. `arch_drift_explain` opens with the
+  caveat, an empty diff included.
+- `arch_snapshot` records its scan's coverage in the snapshot file. Snapshots
+  written before this have none, and `arch_diff` reports them as
+  "base scan coverage was not recorded".
+- Scan stats count `files_failed` and list up to 50 `failed_files`; analyzer
+  errors were logged and otherwise dropped.
+
+### Changed
+
+- `drift.Save` takes the scan's coverage as a fourth argument (nil allowed).
+
 ## [0.1.0] - 14-11-2026
 
 First tagged release. Until now `go install ...@latest` built whatever was on
