@@ -20,6 +20,15 @@ change tool arguments or result fields.
   "base scan coverage was not recorded".
 - Scan stats count `files_failed` and list up to 50 `failed_files`; analyzer
   errors were logged and otherwise dropped.
+- `arch_validate` reports `unchecked`: checks that could not run, which used
+  to pass silently. That covers a `tsconfig.json` that does not parse or a
+  `go.mod` that cannot be read, a custom rule whose `from` (or, for
+  `no_dependency`, `to`) pattern matches no nodes, and an `.arch-rules.yaml`
+  that failed to load or was ignored because the in-repo opt-in is unset. It
+  also reports the scan's `coverage`, and the summary says when either one
+  limits the result. `valid` keeps its meaning: it covers the checks that ran.
+- `detector.Validate`, `CheckEnvironmentReport` and `CheckCustomRulesReport`
+  return violations together with the unchecked entries.
 
 ### Changed
 

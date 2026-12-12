@@ -3,7 +3,10 @@ package tools
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/olgasafonova/ridge/internal/detector"
 )
 
 const validRulesYAML = `rules:
@@ -29,11 +32,13 @@ func TestLoadCustomRules_RefusedByDefault(t *testing.T) {
 	t.Setenv(inRepoRulesEnv, "")
 
 	h := NewHandlerRegistry(testLogger())
-	rules := h.loadCustomRules(repo)
+	rules, unchecked := h.loadCustomRules(repo)
 
 	if rules != nil {
 		t.Fatalf("expected nil rules when %s is unset, got %+v", inRepoRulesEnv, rules)
 	}
+	// The file's rules did not run, so a clean validation must say so.
+	assertRulesNotRun(t, unchecked, inRepoRulesEnv)
 }
 
 // TestLoadCustomRules_LoadedWithOptIn verifies that the env var = "1"
@@ -47,10 +52,13 @@ func TestLoadCustomRules_LoadedWithOptIn(t *testing.T) {
 	t.Setenv(inRepoRulesEnv, "1")
 
 	h := NewHandlerRegistry(testLogger())
-	rules := h.loadCustomRules(repo)
+	rules, unchecked := h.loadCustomRules(repo)
 
 	if rules == nil {
 		t.Fatal("expected rules to load when env=1, got nil")
+	}
+	if len(unchecked) != 0 {
+		t.Errorf("loaded rules must not be reported unchecked, got %v", unchecked)
 	}
 	if len(rules.Rules) != 1 || rules.Rules[0].Name != "forbid-handler-touches-db" {
 		t.Fatalf("unexpected parsed rules: %+v", rules.Rules)
@@ -64,10 +72,45 @@ func TestLoadCustomRules_NoFile(t *testing.T) {
 	t.Setenv(inRepoRulesEnv, "1")
 
 	h := NewHandlerRegistry(testLogger())
-	rules := h.loadCustomRules(repo)
+	rules, unchecked := h.loadCustomRules(repo)
 
 	if rules != nil {
 		t.Fatalf("expected nil rules when file absent, got %+v", rules)
+	}
+	if len(unchecked) != 0 {
+		t.Errorf("no rules file means nothing to run, not unchecked; got %v", unchecked)
+	}
+}
+
+// TestLoadCustomRules_ParseFailureIsUnchecked verifies that a rules file
+// that fails to load is reported, not silently dropped.
+func TestLoadCustomRules_ParseFailureIsUnchecked(t *testing.T) {
+	repo := t.TempDir()
+	bad := "rules:\n  - name: no-type\n"
+	if err := os.WriteFile(filepath.Join(repo, ".arch-rules.yaml"), []byte(bad), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(inRepoRulesEnv, "1")
+
+	rules, unchecked := NewHandlerRegistry(testLogger()).loadCustomRules(repo)
+	if rules != nil {
+		t.Fatalf("expected nil rules for an invalid file, got %+v", rules)
+	}
+	assertRulesNotRun(t, unchecked, "type must be")
+}
+
+// assertRulesNotRun checks for exactly one custom_rules unchecked entry whose
+// reason contains want.
+func assertRulesNotRun(t *testing.T, unchecked []detector.Unchecked, want string) {
+	t.Helper()
+	if len(unchecked) != 1 {
+		t.Fatalf("want 1 unchecked entry, got %v", unchecked)
+	}
+	if unchecked[0].Check != "custom_rules" {
+		t.Errorf("check = %q, want custom_rules", unchecked[0].Check)
+	}
+	if !strings.Contains(unchecked[0].Reason, want) {
+		t.Errorf("reason %q lacks %q", unchecked[0].Reason, want)
 	}
 }
 
@@ -84,7 +127,7 @@ func TestLoadCustomRules_OptInRejectsNonOne(t *testing.T) {
 		t.Run("env="+v, func(t *testing.T) {
 			t.Setenv(inRepoRulesEnv, v)
 			h := NewHandlerRegistry(testLogger())
-			if got := h.loadCustomRules(repo); got != nil {
+			if got, _ := h.loadCustomRules(repo); got != nil {
 				t.Fatalf("expected nil rules for env=%q, got %+v", v, got)
 			}
 		})

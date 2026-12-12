@@ -16,17 +16,11 @@ type Violation struct {
 	Detail   string             `json:"detail"`
 }
 
-// ValidateGraph checks the graph against built-in and custom architecture rules.
+// ValidateGraph checks the graph against built-in and custom architecture
+// rules and returns the violations. Use Validate to also learn which checks
+// could not run.
 func ValidateGraph(graph *model.ArchGraph, customRules *RulesConfig) []Violation {
-	var violations []Violation
-	violations = append(violations, checkCycles(graph)...)
-	violations = append(violations, checkOrphans(graph)...)
-	violations = append(violations, checkLayeringViolations(graph)...)
-	violations = append(violations, CheckEnvironment(graph.RootPath)...)
-	if customRules != nil {
-		violations = append(violations, CheckCustomRules(graph, customRules, graph.RootPath)...)
-	}
-	return violations
+	return Validate(graph, customRules).Violations
 }
 
 // checkCycles detects circular dependencies.

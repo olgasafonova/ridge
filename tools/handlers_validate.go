@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"golang.org/x/sync/errgroup"
 
@@ -37,7 +38,13 @@ type ArchValidateResult struct {
 	NewViolations []string `json:"new_violations,omitempty"`
 	Grandfathered int      `json:"grandfathered,omitempty"`
 	BaselineFile  string   `json:"baseline_file,omitempty"`
-	Summary       string   `json:"summary"`
+	// Unchecked lists checks that could not run ("check: subject: reason").
+	// Valid and Violations cover only the checks that ran.
+	Unchecked []string `json:"unchecked,omitempty"`
+	// Coverage is what the scan behind the validation covered. Violations in
+	// files that failed to parse, or past a scan limit, are not reported.
+	Coverage *model.ScanCoverage `json:"coverage,omitempty"`
+	Summary  string              `json:"summary"`
 }
 
 func (h *HandlerRegistry) archValidate(ctx context.Context, args ArchValidateArgs) (*ArchValidateResult, error) {
@@ -49,14 +56,23 @@ func (h *HandlerRegistry) archValidate(ctx context.Context, args ArchValidateArg
 		return nil, err
 	}
 
-	graph, _, err := h.scanPath(ctx, path, alias, args.ScanControl)
-	if err != nil {
+	scanned, err := h.cachedScan(ctx, path, alias, args.toScanOptions())
+	if err != nil && !errors.Is(err, scanner.ErrLimitReached) {
 		return nil, fmt.Errorf("scanning codebase: %w", err)
 	}
 
-	customRules := h.loadCustomRules(path)
-	detectedViolations := detector.ValidateGraph(graph, customRules)
+	customRules, unchecked := h.loadCustomRules(path)
+	report := detector.Validate(scanned.Graph, customRules)
+	result, err := validateResult(args, path, report.Violations)
+	if err != nil {
+		return nil, err
+	}
+	addValidationScope(result, append(unchecked, report.Unchecked...), scanned.Coverage())
+	return result, nil
+}
 
+// validateResult builds the result for the requested baseline mode.
+func validateResult(args ArchValidateArgs, path string, detectedViolations []detector.Violation) (*ArchValidateResult, error) {
 	if args.Baseline == "" {
 		violations := formatViolations(detectedViolations)
 		return &ArchValidateResult{
@@ -78,6 +94,44 @@ func (h *HandlerRegistry) archValidate(ctx context.Context, args ArchValidateArg
 	default:
 		return nil, fmt.Errorf("invalid baseline mode %q: must be \"write\" or \"check\" (or omit for plain validation)", args.Baseline)
 	}
+}
+
+// addValidationScope records what the validation could not see and says so
+// in the summary, so a zero reads as "none in the checks that ran" rather
+// than "none".
+func addValidationScope(result *ArchValidateResult, unchecked []detector.Unchecked, coverage model.ScanCoverage) {
+	result.Coverage = &coverage
+	for _, u := range unchecked {
+		result.Unchecked = append(result.Unchecked, u.String())
+	}
+	if len(unchecked) > 0 {
+		result.Summary += fmt.Sprintf(". %d %s did not run, so the result covers only the checks that ran (see unchecked)",
+			len(unchecked), pluralChecks(len(unchecked)))
+	}
+	if incomplete := scanGap(coverage); incomplete != "" {
+		result.Summary += ". The scan was incomplete (" + incomplete + "), so violations in the files it missed are not reported"
+	}
+}
+
+// pluralChecks returns "check" or "checks" for n.
+func pluralChecks(n int) string {
+	if n == 1 {
+		return "check"
+	}
+	return "checks"
+}
+
+// scanGap describes what the scan missed, or returns "" when it saw
+// everything it walked.
+func scanGap(coverage model.ScanCoverage) string {
+	var gaps []string
+	if coverage.FilesFailed > 0 {
+		gaps = append(gaps, fmt.Sprintf("%d files failed to parse", coverage.FilesFailed))
+	}
+	if coverage.Truncated {
+		gaps = append(gaps, "a scan limit was hit")
+	}
+	return strings.Join(gaps, "; ")
 }
 
 // formatViolations renders violations in the [severity] rule: detail shape
