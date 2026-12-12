@@ -1,16 +1,16 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-10-20T07:06:40Z",
-  "deslop_version": "2.4.0",
+  "generated_at": "2026-12-12T21:32:31Z",
+  "deslop_version": "2.5.1",
   "scores": {
-    "file_health": 85.0,
+    "file_health": 90.0,
     "test_coverage": 100.0,
     "secret_detection": 100.0,
     "todo_debt": 100.0,
     "dependency_health": 100.0,
     "structural_quality": 100.0,
     "executable_hooks": 100.0,
-    "overall": 97.9
+    "overall": 98.6
   },
   "findings": [
     {
@@ -25,25 +25,25 @@
       "detector": "file_health",
       "severity": "warning",
       "key": "internal/analyzer/java/analyzer.go",
-      "summary": "internal/analyzer/java/analyzer.go (528 LOC)",
-      "fingerprint": "sha256:858777f220dbd7b1f66edce72bf6c77a4cecc609fa72510876e2a508ded8ce14",
-      "id": "8587"
+      "summary": "internal/analyzer/java/analyzer.go (529 LOC)",
+      "fingerprint": "sha256:0c66ece4211bf6beac3e0b683d0cf518bc0458b0eec678cc613700e560d49416",
+      "id": "0c66"
     },
     {
       "detector": "file_health",
       "severity": "warning",
       "key": "internal/analyzer/python/analyzer.go",
-      "summary": "internal/analyzer/python/analyzer.go (636 LOC)",
-      "fingerprint": "sha256:2f1b041dff785817ab3e146a2f472e21cbffe0984fe09b2e76d2ae8f6db8c649",
-      "id": "2f1b"
+      "summary": "internal/analyzer/python/analyzer.go (642 LOC)",
+      "fingerprint": "sha256:490eec6122cbcc29734afb02b9756689447ef56324104dd43f367024e238b9aa",
+      "id": "490e"
     },
     {
       "detector": "file_health",
       "severity": "warning",
-      "key": "internal/analyzer/typescript/analyzer.go",
-      "summary": "internal/analyzer/typescript/analyzer.go (734 LOC)",
-      "fingerprint": "sha256:3605bf682c7ea3aba408cbf5210278b5b8f0fb11370582dcb34aaf8a4d982e45",
-      "id": "3605"
+      "key": "internal/scanner/scanner_test.go",
+      "summary": "internal/scanner/scanner_test.go (511 LOC, test file, score-exempt)",
+      "fingerprint": "sha256:24e2c1482125145659bf9240fd3bd9a611cb3dc1287c0ffd6d9694b5a560fcbe",
+      "id": "24e2"
     }
   ]
 }
