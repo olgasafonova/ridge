@@ -8,6 +8,7 @@ import (
 
 	sitter "github.com/smacker/go-tree-sitter"
 
+	"github.com/olgasafonova/ridge/internal/analyzer/common"
 	"github.com/olgasafonova/ridge/internal/model"
 )
 
@@ -30,7 +31,7 @@ var svelteKitVerbs = map[string]bool{
 // extractSvelteKitRoutes emits endpoint nodes for a +server.ts or
 // +page.server.ts file inside a routes folder.
 func extractSvelteKitRoutes(root *sitter.Node, ctx fileCtx) ([]*model.Node, []*model.Edge) {
-	base := moduleName(ctx.filePath)
+	base := scanFile{path: ctx.filePath}.name()
 	if base != "+server" && base != "+page.server" {
 		return nil, nil
 	}
@@ -113,7 +114,7 @@ func (s *svelteKitEndpoints) add(method, name string, line int, extra map[string
 // ("/items/[id]"). ok is false for a file that is not under a routes folder.
 func svelteKitRoute(ctx fileCtx) (string, bool) {
 	dir := filepath.ToSlash(filepath.Dir(ctx.filePath))
-	if rel, ok := relToRoot(ctx.scanRoot, ctx.filePath); ok {
+	if rel, ok := common.RelToRoot(ctx.scanRoot, ctx.filePath); ok {
 		dir = filepath.ToSlash(filepath.Dir(rel))
 	}
 	segments := strings.Split(dir, "/")

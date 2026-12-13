@@ -98,7 +98,7 @@ func (a *Analyzer) AnalyzeRooted(scanRoot, path string) ([]*model.Node, []*model
 
 	var markupEdges []*model.Edge
 	if filepath.Ext(path) == svelteExt {
-		markupEdges = svelteFormActionEdges(src, moduleID(scanRoot, path))
+		markupEdges = svelteFormActionEdges(src, scanFile{root: scanRoot, path: path}.id())
 		src = svelteScriptSource(src)
 	}
 	tree, err := a.parserFor(path).ParseCtx(context.Background(), nil, src)
@@ -108,18 +108,19 @@ func (a *Analyzer) AnalyzeRooted(scanRoot, path string) ([]*model.Node, []*model
 	defer tree.Close()
 	root := tree.RootNode()
 
-	modID := moduleID(scanRoot, path)
+	file := scanFile{root: scanRoot, path: path}
+	modID := file.id()
 
 	nodes := []*model.Node{{
 		ID:       modID,
-		Name:     moduleName(path),
+		Name:     file.name(),
 		Type:     model.NodeModule,
 		Language: languageOf(path),
 		Path:     filepath.Dir(path),
 	}}
 	edges := markupEdges
 
-	importNodes, importEdges := extractImports(root, src, a.importerFor(scanRoot, path, modID))
+	importNodes, importEdges := extractImports(root, src, a.importerFor(file))
 	nodes = append(nodes, importNodes...)
 	edges = append(edges, importEdges...)
 
@@ -179,7 +180,7 @@ func extractImports(root *sitter.Node, src []byte, imp importer) ([]*model.Node,
 		if !ok {
 			continue
 		}
-		target := imp.target(ref.path)
+		target := imp.target(importSpec(ref.path))
 		edge := byTarget[target]
 		if edge == nil {
 			edge = &model.Edge{
@@ -311,7 +312,7 @@ type fileCtx struct {
 // the bare file name, which collides for same-named files in different folders.
 func (c fileCtx) locatedID(kind string, line int) string {
 	file := filepath.Base(c.filePath)
-	if rel, ok := relToRoot(c.scanRoot, c.filePath); ok {
+	if rel, ok := common.RelToRoot(c.scanRoot, c.filePath); ok {
 		file = rel
 	}
 	return fmt.Sprintf("%s:%s:%d", kind, file, line)
@@ -456,8 +457,8 @@ func argCount(call *sitter.Node) int {
 // size cap. The module is visible in the graph; no parsing or extraction runs.
 func moduleSkippedForSize(root, path string, size int64) *model.Node {
 	return &model.Node{
-		ID:       moduleID(root, path),
-		Name:     moduleName(path),
+		ID:       scanFile{root: root, path: path}.id(),
+		Name:     scanFile{root: root, path: path}.name(),
 		Type:     model.NodeModule,
 		Language: languageOf(path),
 		Path:     filepath.Dir(path),
