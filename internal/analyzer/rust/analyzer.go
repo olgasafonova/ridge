@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	sitter "github.com/smacker/go-tree-sitter"
@@ -48,7 +49,7 @@ func (a *Analyzer) Clone() scanner.Analyzer {
 
 // rustAnalyzerVersion is the cache-invalidation key for this analyzer. Bump it
 // when emitted Nodes/Edges change shape or when detector logic changes.
-const rustAnalyzerVersion = "rust-v2"
+const rustAnalyzerVersion = "rust-v3"
 
 // Signature returns the analyzer's behavior version used for cache invalidation.
 func (a *Analyzer) Signature() string {
@@ -92,7 +93,8 @@ func (a *Analyzer) AnalyzeRooted(scanRoot, path string) ([]*model.Node, []*model
 	root := tree.RootNode()
 
 	rf := rustFile{src: source(src), modID: file.ModuleID(), file: file}
-	rf.framework = rf.src.detectFramework(root)
+	uses := rf.src.imports(root)
+	rf.framework = uses.framework()
 
 	nodes := []*model.Node{{
 		ID:       rf.modID,
@@ -103,7 +105,7 @@ func (a *Analyzer) AnalyzeRooted(scanRoot, path string) ([]*model.Node, []*model
 	}}
 	var edges []*model.Edge
 
-	importNodes, importEdges := rf.extractImports(root)
+	importNodes, importEdges := rf.importGraph(uses)
 	nodes = append(nodes, importNodes...)
 	edges = append(edges, importEdges...)
 
@@ -135,20 +137,31 @@ type rustFile struct {
 	framework string
 }
 
-// extractImports walks `use foo::bar::Baz;` declarations and emits dependency
-// edges plus any infra classification matches.
-func (f rustFile) extractImports(root *sitter.Node) ([]*model.Node, []*model.Edge) {
-	var nodes []*model.Node
-	var edges []*model.Edge
+// imports is the module paths a file's top-level use-declarations import, in
+// source order, empty paths left out.
+type imports []string
+
+// imports collects the paths of every top-level use-declaration.
+func (s source) imports(root *sitter.Node) imports {
+	var paths imports
 	for i := 0; i < int(root.ChildCount()); i++ {
 		child := root.Child(i)
 		if child.Type() != "use_declaration" {
 			continue
 		}
-		importPath := f.src.usePath(child)
-		if importPath == "" {
-			continue
+		if arg := child.ChildByFieldName("argument"); arg != nil {
+			paths = append(paths, s.usePaths(arg)...)
 		}
+	}
+	return slices.DeleteFunc(paths, func(p string) bool { return p == "" })
+}
+
+// importGraph emits a dependency edge per import plus any infra
+// classification matches.
+func (f rustFile) importGraph(uses imports) ([]*model.Node, []*model.Edge) {
+	var nodes []*model.Node
+	var edges []*model.Edge
+	for _, importPath := range uses {
 		edges = append(edges, &model.Edge{
 			Source:     f.modID,
 			Target:     "import:" + importPath,
@@ -163,27 +176,47 @@ func (f rustFile) extractImports(root *sitter.Node) ([]*model.Node, []*model.Edg
 	return nodes, edges
 }
 
-// usePath returns the colon-colon-separated root of a use-declaration.
+// usePaths returns the colon-colon-separated module paths a use-declaration's
+// argument imports.
 //
 //	use foo;                  → "foo"
 //	use foo::bar::Baz;        → "foo::bar"    (strip the imported name)
 //	use foo::bar::{Baz, Qux}; → "foo::bar"    (group imports already stop at the prefix)
 //	use foo::{a, b};          → "foo"
-func (s source) usePath(useNode *sitter.Node) string {
-	for i := 0; i < int(useNode.ChildCount()); i++ {
-		child := useNode.Child(i)
-		switch child.Type() {
-		case "scoped_identifier":
-			return s.withoutLastSegment(child)
-		case "scoped_use_list":
-			return s.groupedUsePrefix(child)
-		case "use_list":
-			return s.beforeBraceGroup(child)
-		case "identifier":
-			return s.text(child)
+//	use {a::X, b};            → "a", "b"      (a top-level list imports each item)
+//	use foo::Bar as B;        → "foo"         (an alias imports its path)
+//	use foo::bar::*;          → "foo::bar"    (a glob imports the module it opens)
+func (s source) usePaths(arg *sitter.Node) []string {
+	switch arg.Type() {
+	case "identifier":
+		return []string{s.text(arg)}
+	case "scoped_identifier":
+		return []string{s.withoutLastSegment(arg)}
+	case "scoped_use_list":
+		return []string{s.groupedUsePrefix(arg)}
+	case "use_as_clause", "use_wildcard":
+		return s.innerPaths(arg)
+	case "use_list":
+		var paths []string
+		for i := 0; i < int(arg.NamedChildCount()); i++ {
+			paths = append(paths, s.usePaths(arg.NamedChild(i))...)
 		}
+		return paths
 	}
-	return ""
+	return nil
+}
+
+// innerPaths returns the path an alias (`path as alias`) or a glob
+// (`path::*`) wraps. A glob's path is the module itself, so it keeps its last
+// segment.
+func (s source) innerPaths(wrapper *sitter.Node) []string {
+	if path := wrapper.ChildByFieldName("path"); path != nil {
+		return s.usePaths(path)
+	}
+	if wrapper.NamedChildCount() == 0 {
+		return nil
+	}
+	return []string{strings.TrimSpace(s.text(wrapper.NamedChild(0)))}
 }
 
 // withoutLastSegment returns a scoped path without its trailing `::Segment`.
@@ -248,14 +281,9 @@ var infraPatterns = []common.InfraPattern{
 	},
 }
 
-// detectFramework inspects use-declarations to identify the HTTP framework.
-func (s source) detectFramework(root *sitter.Node) string {
-	for i := 0; i < int(root.ChildCount()); i++ {
-		child := root.Child(i)
-		if child.Type() != "use_declaration" {
-			continue
-		}
-		importPath := s.usePath(child)
+// framework names the HTTP framework the first framework import belongs to.
+func (im imports) framework() string {
+	for _, importPath := range im {
 		switch {
 		case strings.HasPrefix(importPath, "actix_web"):
 			return "actix-web"
