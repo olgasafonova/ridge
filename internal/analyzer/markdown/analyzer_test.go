@@ -65,10 +65,10 @@ func TestAnalyze_NoteNode(t *testing.T) {
 	}
 }
 
-func TestAnalyze_WikiLink(t *testing.T) {
-	dir := t.TempDir()
-	path := writeMD(t, dir, "a.md", "See [[other-note]] for context.\n")
-
+// singleEdge writes content to a note, analyzes it and requires exactly one edge.
+func singleEdge(t *testing.T, content string) *model.Edge {
+	t.Helper()
+	path := writeMD(t, t.TempDir(), "a.md", content)
 	_, edges, err := New().Analyze(path)
 	if err != nil {
 		t.Fatalf("Analyze: %v", err)
@@ -76,30 +76,30 @@ func TestAnalyze_WikiLink(t *testing.T) {
 	if len(edges) != 1 {
 		t.Fatalf("want 1 edge, got %d", len(edges))
 	}
-	if edges[0].Target != "wikilink:other-note" {
-		t.Fatalf("want wikilink:other-note, got %s", edges[0].Target)
-	}
-	if edges[0].Type != model.EdgeDependency {
-		t.Fatalf("want EdgeDependency, got %s", edges[0].Type)
-	}
+	return edges[0]
 }
 
-func TestAnalyze_WikiLinkWithDisplayAndAnchor(t *testing.T) {
-	dir := t.TempDir()
-	path := writeMD(t, dir, "a.md", "Check [[other#section|display text]] please.\n")
-
-	_, edges, err := New().Analyze(path)
-	if err != nil {
-		t.Fatalf("Analyze: %v", err)
+func TestAnalyze_SingleLink(t *testing.T) {
+	tests := []struct {
+		name, content, target, label string
+	}{
+		{"wiki-link", "See [[other-note]] for context.\n", "wikilink:other-note", "other-note"},
+		{"wiki-link with display and anchor", "Check [[other#section|display text]] please.\n", "wikilink:other", "display text"},
+		{"relative markdown link", "See [the doc](./folder/other.md) for details.\n", "wikilink:other", "the doc"},
 	}
-	if len(edges) != 1 {
-		t.Fatalf("want 1 edge, got %d", len(edges))
-	}
-	if edges[0].Target != "wikilink:other" {
-		t.Fatalf("want wikilink:other, got %s", edges[0].Target)
-	}
-	if edges[0].Label != "display text" {
-		t.Fatalf("want label=display text, got %q", edges[0].Label)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			edge := singleEdge(t, tt.content)
+			if edge.Target != tt.target {
+				t.Fatalf("want %s, got %s", tt.target, edge.Target)
+			}
+			if edge.Type != model.EdgeDependency {
+				t.Fatalf("want EdgeDependency, got %s", edge.Type)
+			}
+			if edge.Label != tt.label {
+				t.Fatalf("want label=%s, got %q", tt.label, edge.Label)
+			}
+		})
 	}
 }
 
@@ -120,25 +120,6 @@ func TestAnalyze_FolderQualifiedWikiLink(t *testing.T) {
 	}
 	if !targets["wikilink:topics/Bar"] {
 		t.Fatal("missing wikilink:topics/Bar")
-	}
-}
-
-func TestAnalyze_RelativeMarkdownLink(t *testing.T) {
-	dir := t.TempDir()
-	path := writeMD(t, dir, "a.md", "See [the doc](./folder/other.md) for details.\n")
-
-	_, edges, err := New().Analyze(path)
-	if err != nil {
-		t.Fatalf("Analyze: %v", err)
-	}
-	if len(edges) != 1 {
-		t.Fatalf("want 1 edge, got %d", len(edges))
-	}
-	if edges[0].Target != "wikilink:other" {
-		t.Fatalf("want wikilink:other, got %s", edges[0].Target)
-	}
-	if edges[0].Label != "the doc" {
-		t.Fatalf("want label=the doc, got %q", edges[0].Label)
 	}
 }
 
@@ -319,7 +300,7 @@ func TestAnalyze_OversizedFileSkipsLinkExtraction(t *testing.T) {
 
 func TestStripCodeBlocks_NestedFencesDifferentSymbols(t *testing.T) {
 	in := "before\n```\n~~~ inside backticks\n```\nafter\n"
-	got := stripCodeBlocks(in)
+	got := string(markdownSource(in).withoutCodeBlocks())
 	if strings.Contains(got, "inside backticks") {
 		t.Fatalf("inner content should be stripped: %q", got)
 	}
