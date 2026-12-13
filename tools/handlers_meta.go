@@ -52,7 +52,7 @@ func (h *HandlerRegistry) archSnapshot(ctx context.Context, args ArchSnapshotArg
 	if outFile == "" {
 		outFile = filepath.Join(path, "architecture.snapshot.json")
 	}
-	if err := safepath.ValidateOutputPath(outFile, path); err != nil {
+	if err := (safepath.OutputPath{File: outFile, BaseDir: path}).Validate(); err != nil {
 		return nil, fmt.Errorf("invalid output file path: %w", err)
 	}
 

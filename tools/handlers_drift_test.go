@@ -61,7 +61,7 @@ func initDriftTestRepo(t *testing.T) (repoPath, firstCommit string) {
 
 // writeDriftSnapshot saves a baseline snapshot inside repoPath and returns its
 // path. It has to live inside the repo because archDiff runs the snapshot file
-// through ValidateOutputPath against the scan root.
+// through OutputPath.Validate against the scan root.
 func writeDriftSnapshot(t *testing.T, repoPath string) string {
 	t.Helper()
 	snapshotFile := filepath.Join(repoPath, "baseline.json")

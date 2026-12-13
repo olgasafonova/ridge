@@ -153,7 +153,7 @@ func baselineFilePath(override, repoPath string) (string, error) {
 	if file == "" {
 		file = filepath.Join(repoPath, detector.BaselineFileName)
 	}
-	if err := safepath.ValidateOutputPath(file, repoPath); err != nil {
+	if err := (safepath.OutputPath{File: file, BaseDir: repoPath}).Validate(); err != nil {
 		return "", fmt.Errorf("invalid baseline file path: %w", err)
 	}
 	return file, nil

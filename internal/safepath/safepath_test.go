@@ -67,9 +67,9 @@ func TestValidateOutputPath(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := ValidateOutputPath(tt.file, tt.base)
+			err := OutputPath{File: tt.file, BaseDir: tt.base}.Validate()
 			if (err != nil) != tt.wantErr {
-				t.Errorf("ValidateOutputPath(%q, %q) error = %v, wantErr %v", tt.file, tt.base, err, tt.wantErr)
+				t.Errorf("OutputPath{%q, %q}.Validate() error = %v, wantErr %v", tt.file, tt.base, err, tt.wantErr)
 			}
 		})
 	}
@@ -92,7 +92,7 @@ func TestValidateOutputPath_RejectsSymlinkEscape(t *testing.T) {
 	// A write to baseDir/trapdoor/secret.json would land in outsideDir,
 	// outside the allowed root.
 	target := filepath.Join(link, "secret.json")
-	if err := ValidateOutputPath(target, baseDir); err == nil {
+	if err := (OutputPath{File: target, BaseDir: baseDir}).Validate(); err == nil {
 		t.Fatal("expected rejection: write through baseDir-internal symlink escapes baseDir")
 	}
 }
@@ -112,7 +112,7 @@ func TestValidateOutputPath_RejectsHasPrefixSiblingTrick(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := filepath.Join(siblingPrefix, "out.json")
-	if err := ValidateOutputPath(target, base); err == nil {
+	if err := (OutputPath{File: target, BaseDir: base}).Validate(); err == nil {
 		t.Fatalf("expected rejection: %s is sibling of %s, not under it", target, base)
 	}
 }
