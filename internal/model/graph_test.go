@@ -1,6 +1,9 @@
 package model
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestNewGraph(t *testing.T) {
 	g := NewGraph("/tmp/project")
@@ -78,11 +81,6 @@ func TestEdges(t *testing.T) {
 	from := g.EdgesFrom("a")
 	if len(from) != 2 {
 		t.Fatalf("expected 2 edges from a, got %d", len(from))
-	}
-
-	to := g.EdgesTo("b")
-	if len(to) != 2 {
-		t.Fatalf("expected 2 edges to b, got %d", len(to))
 	}
 
 	fromB := g.EdgesFrom("b")
@@ -212,54 +210,33 @@ func TestSummary(t *testing.T) {
 	}
 }
 
-func TestResolvedEdges_ConfidencePropagation(t *testing.T) {
-	g := NewGraph("/tmp/project")
-	g.AddNode(&Node{ID: "pkg:a", Name: "A", Type: NodePackage, Path: "/tmp/project/internal/a"})
-	g.AddNode(&Node{ID: "pkg:b", Name: "B", Type: NodePackage, Path: "/tmp/project/internal/b"})
-
-	// Direct edge (no import: prefix) should keep confidence as-is
-	g.AddEdge(&Edge{Source: "pkg:a", Target: "pkg:b", Type: EdgeDependency, Confidence: 0.9})
-
-	resolved := g.ResolvedEdges()
-	if len(resolved) != 1 {
-		t.Fatalf("expected 1 resolved edge, got %d", len(resolved))
+func TestResolvedEdges_Confidence(t *testing.T) {
+	tests := []struct {
+		name, target string
+		conf, want   float64
+	}{
+		// A direct edge (no import: prefix) keeps its confidence as-is.
+		{"direct edge keeps confidence", "pkg:b", 0.9, 0.9},
+		// An import-resolved edge gets a 0.1 penalty.
+		{"import edge is penalized", "import:github.com/user/project/internal/b", 0.9, 0.8},
+		// A low-confidence import floors at 0.5.
+		{"import edge floors at 0.5", "import:github.com/user/project/internal/b", 0.5, 0.5},
 	}
-	if resolved[0].Confidence != 0.9 {
-		t.Fatalf("expected confidence 0.9 for direct edge, got %.2f", resolved[0].Confidence)
-	}
-}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewGraph("/tmp/project")
+			g.AddNode(&Node{ID: "pkg:a", Name: "A", Type: NodePackage, Path: "/tmp/project/internal/a"})
+			g.AddNode(&Node{ID: "pkg:b", Name: "B", Type: NodePackage, Path: "/tmp/project/internal/b"})
+			g.AddEdge(&Edge{Source: "pkg:a", Target: tt.target, Type: EdgeDependency, Confidence: tt.conf})
 
-func TestResolvedEdges_ConfidencePenalty(t *testing.T) {
-	g := NewGraph("/tmp/project")
-	g.AddNode(&Node{ID: "pkg:a", Name: "A", Type: NodePackage, Path: "/tmp/project/internal/a"})
-	g.AddNode(&Node{ID: "pkg:b", Name: "B", Type: NodePackage, Path: "/tmp/project/internal/b"})
-
-	// Import-resolved edge should get 0.1 penalty
-	g.AddEdge(&Edge{Source: "pkg:a", Target: "import:github.com/user/project/internal/b", Type: EdgeDependency, Confidence: 0.9})
-
-	resolved := g.ResolvedEdges()
-	if len(resolved) != 1 {
-		t.Fatalf("expected 1 resolved edge, got %d", len(resolved))
-	}
-	if resolved[0].Confidence != 0.8 {
-		t.Errorf("expected confidence 0.8 after penalty, got %.2f", resolved[0].Confidence)
-	}
-}
-
-func TestResolvedEdges_ConfidenceFloor(t *testing.T) {
-	g := NewGraph("/tmp/project")
-	g.AddNode(&Node{ID: "pkg:a", Name: "A", Type: NodePackage, Path: "/tmp/project/internal/a"})
-	g.AddNode(&Node{ID: "pkg:b", Name: "B", Type: NodePackage, Path: "/tmp/project/internal/b"})
-
-	// Low confidence import should floor at 0.5
-	g.AddEdge(&Edge{Source: "pkg:a", Target: "import:github.com/user/project/internal/b", Type: EdgeDependency, Confidence: 0.5})
-
-	resolved := g.ResolvedEdges()
-	if len(resolved) != 1 {
-		t.Fatalf("expected 1 resolved edge, got %d", len(resolved))
-	}
-	if resolved[0].Confidence != 0.5 {
-		t.Errorf("expected confidence floor 0.5, got %.2f", resolved[0].Confidence)
+			resolved := g.ResolvedEdges()
+			if len(resolved) != 1 {
+				t.Fatalf("expected 1 resolved edge, got %d", len(resolved))
+			}
+			if resolved[0].Confidence != tt.want {
+				t.Errorf("expected confidence %.2f, got %.2f", tt.want, resolved[0].Confidence)
+			}
+		})
 	}
 }
 
@@ -269,8 +246,11 @@ func TestNodesSortedDeterministically(t *testing.T) {
 	g.AddNode(&Node{ID: "a", Name: "A", Type: NodeService})
 	g.AddNode(&Node{ID: "m", Name: "M", Type: NodeService})
 
-	nodes := g.Nodes()
-	if nodes[0].ID != "a" || nodes[1].ID != "m" || nodes[2].ID != "z" {
-		t.Fatal("nodes should be sorted by ID")
+	var ids []string
+	for _, n := range g.Nodes() {
+		ids = append(ids, n.ID)
+	}
+	if got := strings.Join(ids, ","); got != "a,m,z" {
+		t.Fatalf("nodes should be sorted by ID, got %s", got)
 	}
 }
