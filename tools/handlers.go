@@ -166,7 +166,7 @@ func (h *HandlerRegistry) resolveRepoPath(path, repo string) (string, string, er
 	if h.repoRegistry == nil {
 		return "", "", fmt.Errorf("repo registry not available")
 	}
-	entry, err := h.repoRegistry.Get(repo)
+	entry, err := h.repoRegistry.Get(registry.Alias(repo))
 	if err != nil {
 		return "", "", err
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/olgasafonova/ridge/internal/detector"
 	"github.com/olgasafonova/ridge/internal/infra"
 	"github.com/olgasafonova/ridge/internal/model"
+	"github.com/olgasafonova/ridge/internal/registry"
 	"github.com/olgasafonova/ridge/internal/safepath"
 	"github.com/olgasafonova/ridge/internal/scanner"
 )
@@ -70,7 +71,7 @@ func (h *HandlerRegistry) loadIncrementalState(alias, absPath string) *scanner.S
 	if h.repoRegistry == nil {
 		return nil
 	}
-	statePath := h.repoRegistry.StatePath(alias)
+	statePath := h.repoRegistry.StatePath(registry.Alias(alias))
 	state, loadErr := infra.LoadJSON[scanner.ScanState](statePath)
 	if loadErr != nil {
 		if !os.IsNotExist(loadErr) {
@@ -87,11 +88,15 @@ func (h *HandlerRegistry) persistIncrementalState(alias string, result *scanner.
 	if h.repoRegistry == nil {
 		return
 	}
-	statePath := h.repoRegistry.StatePath(alias)
+	statePath := h.repoRegistry.StatePath(registry.Alias(alias))
 	if saveErr := infra.SaveJSON(statePath, result.State); saveErr != nil {
 		h.logger.Warn("Failed to save scan state", "alias", alias, "error", saveErr)
 	}
-	h.repoRegistry.UpdateScanInfo(alias, result.Graph.NodeCount(), result.Graph.EdgeCount(), string(result.Graph.Topology))
+	h.repoRegistry.UpdateScanInfo(registry.Alias(alias), registry.ScanInfo{
+		NodeCount: result.Graph.NodeCount(),
+		EdgeCount: result.Graph.EdgeCount(),
+		Topology:  string(result.Graph.Topology),
+	})
 	if saveErr := h.repoRegistry.Save(); saveErr != nil {
 		h.logger.Warn("Failed to save registry", "error", saveErr)
 	}
