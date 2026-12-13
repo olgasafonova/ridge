@@ -3,6 +3,8 @@ package typescript
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/olgasafonova/ridge/internal/model"
@@ -17,242 +19,142 @@ func writeTSFile(t *testing.T, dir, name, content string) string {
 	return path
 }
 
-func TestAnalyze_BasicModule(t *testing.T) {
-	dir := t.TempDir()
-	path := writeTSFile(t, dir, "app.ts", `import { Router } from 'express';
+// tsSource is a file to analyze: its name and contents.
+type tsSource struct {
+	name, src string
+}
 
-const router = Router();
-export default router;
-`)
-
-	a := New()
-	nodes, edges, err := a.Analyze(path)
+// analyzeTS writes the source to a temporary directory and analyzes it,
+// failing the test if the analyzer returns an error.
+func analyzeTS(t *testing.T, file tsSource) ([]*model.Node, []*model.Edge) {
+	t.Helper()
+	nodes, edges, err := New().Analyze(writeTSFile(t, t.TempDir(), file.name, file.src))
 	if err != nil {
 		t.Fatalf("Analyze failed: %v", err)
 	}
+	return nodes, edges
+}
 
-	if len(nodes) == 0 {
-		t.Fatal("expected at least 1 node")
-	}
-
-	foundMod := false
+// endpoints returns the endpoint nodes.
+func endpoints(nodes []*model.Node) []*model.Node {
+	var out []*model.Node
 	for _, n := range nodes {
-		if n.Type == model.NodeModule && n.Name == "app" {
-			foundMod = true
+		if n.Type == model.NodeEndpoint {
+			out = append(out, n)
 		}
 	}
-	if !foundMod {
+	return out
+}
+
+func nodeOfType(typ model.NodeType) func(*model.Node) bool {
+	return func(n *model.Node) bool { return n.Type == typ }
+}
+
+func moduleNamed(name string) func(*model.Node) bool {
+	return func(n *model.Node) bool { return n.Type == model.NodeModule && n.Name == name }
+}
+
+func TestAnalyze_BasicModule(t *testing.T) {
+	nodes, edges := analyzeTS(t, tsSource{"app.ts", `import { Router } from 'express';
+
+const router = Router();
+export default router;
+`})
+
+	if !slices.ContainsFunc(nodes, moduleNamed("app")) {
 		t.Fatal("expected to find module node 'app'")
 	}
-
-	foundDep := false
-	for _, e := range edges {
-		if e.Type == model.EdgeDependency && e.Label == "express" {
-			foundDep = true
-		}
-	}
-	if !foundDep {
+	expressDep := func(e *model.Edge) bool { return e.Type == model.EdgeDependency && e.Label == "express" }
+	if !slices.ContainsFunc(edges, expressDep) {
 		t.Fatal("expected dependency edge for express import")
 	}
 }
 
 func TestAnalyze_DetectsDatabase(t *testing.T) {
-	dir := t.TempDir()
-	path := writeTSFile(t, dir, "db.ts", `import { Pool } from 'pg';
+	nodes, edges := analyzeTS(t, tsSource{"db.ts", `import { Pool } from 'pg';
 
 const pool = new Pool();
-`)
+`})
 
-	a := New()
-	nodes, edges, err := a.Analyze(path)
-	if err != nil {
-		t.Fatalf("Analyze failed: %v", err)
-	}
-
-	foundDB := false
-	for _, n := range nodes {
-		if n.Type == model.NodeDatabase {
-			foundDB = true
-		}
-	}
-	if !foundDB {
+	if !slices.ContainsFunc(nodes, nodeOfType(model.NodeDatabase)) {
 		t.Fatal("expected database node from pg import")
 	}
-
-	foundRW := false
-	for _, e := range edges {
-		if e.Type == model.EdgeReadWrite {
-			foundRW = true
-		}
-	}
-	if !foundRW {
+	if !slices.ContainsFunc(edges, func(e *model.Edge) bool { return e.Type == model.EdgeReadWrite }) {
 		t.Fatal("expected read_write edge to database")
 	}
 }
 
-func TestAnalyze_DetectsMessageQueue(t *testing.T) {
-	dir := t.TempDir()
-	path := writeTSFile(t, dir, "events.ts", `import { Kafka } from 'kafkajs';
-
-const kafka = new Kafka({ brokers: ['localhost:9092'] });
-`)
-
-	a := New()
-	nodes, _, err := a.Analyze(path)
-	if err != nil {
-		t.Fatalf("Analyze failed: %v", err)
+// Each infrastructure import produces a node of the matching type.
+func TestAnalyze_DetectsInfrastructure(t *testing.T) {
+	tests := []struct {
+		file tsSource
+		want model.NodeType
+	}{
+		{tsSource{"events.ts", "import { Kafka } from 'kafkajs';\n\nconst kafka = new Kafka({ brokers: ['localhost:9092'] });\n"}, model.NodeQueue},
+		{tsSource{"cache.ts", "import Redis from 'ioredis';\n\nconst redis = new Redis();\n"}, model.NodeCache},
+		{tsSource{"client.ts", "import axios from 'axios';\n\nconst res = await axios.get('/api');\n"}, model.NodeExternalAPI},
 	}
-
-	foundQueue := false
-	for _, n := range nodes {
-		if n.Type == model.NodeQueue {
-			foundQueue = true
-		}
-	}
-	if !foundQueue {
-		t.Fatal("expected queue node from kafkajs import")
-	}
-}
-
-func TestAnalyze_DetectsCache(t *testing.T) {
-	dir := t.TempDir()
-	path := writeTSFile(t, dir, "cache.ts", `import Redis from 'ioredis';
-
-const redis = new Redis();
-`)
-
-	a := New()
-	nodes, _, err := a.Analyze(path)
-	if err != nil {
-		t.Fatalf("Analyze failed: %v", err)
-	}
-
-	foundCache := false
-	for _, n := range nodes {
-		if n.Type == model.NodeCache {
-			foundCache = true
-		}
-	}
-	if !foundCache {
-		t.Fatal("expected cache node from ioredis import")
-	}
-}
-
-func TestAnalyze_DetectsHTTPClient(t *testing.T) {
-	dir := t.TempDir()
-	path := writeTSFile(t, dir, "client.ts", `import axios from 'axios';
-
-const res = await axios.get('/api');
-`)
-
-	a := New()
-	nodes, _, err := a.Analyze(path)
-	if err != nil {
-		t.Fatalf("Analyze failed: %v", err)
-	}
-
-	foundAPI := false
-	for _, n := range nodes {
-		if n.Type == model.NodeExternalAPI {
-			foundAPI = true
-		}
-	}
-	if !foundAPI {
-		t.Fatal("expected external API node from axios import")
+	for _, tc := range tests {
+		t.Run(tc.file.name, func(t *testing.T) {
+			nodes, _ := analyzeTS(t, tc.file)
+			if !slices.ContainsFunc(nodes, nodeOfType(tc.want)) {
+				t.Fatalf("expected %s node, got %v", tc.want, nodes)
+			}
+		})
 	}
 }
 
 func TestAnalyze_DetectsExpressEndpoint(t *testing.T) {
-	dir := t.TempDir()
-	path := writeTSFile(t, dir, "routes.ts", `import express from 'express';
+	nodes, _ := analyzeTS(t, tsSource{"routes.ts", `import express from 'express';
 
 const app = express();
 app.get('/health', (req, res) => {
   res.json({ status: 'ok' });
 });
-`)
+`})
 
-	a := New()
-	nodes, _, err := a.Analyze(path)
-	if err != nil {
-		t.Fatalf("Analyze failed: %v", err)
-	}
-
-	foundEndpoint := false
-	for _, n := range nodes {
-		if n.Type == model.NodeEndpoint {
-			foundEndpoint = true
-			if n.Properties["route"] != "/health" {
-				t.Fatalf("expected route /health, got %s", n.Properties["route"])
-			}
-			if n.Properties["method"] != "get" {
-				t.Fatalf("expected method get, got %s", n.Properties["method"])
-			}
-		}
-	}
-	if !foundEndpoint {
+	eps := endpoints(nodes)
+	if len(eps) == 0 {
 		t.Fatal("expected endpoint node from app.get('/health', ...)")
+	}
+	for _, n := range eps {
+		if n.Properties["route"] != "/health" || n.Properties["method"] != "get" {
+			t.Fatalf("expected get /health, got %s %s", n.Properties["method"], n.Properties["route"])
+		}
 	}
 }
 
 func TestAnalyze_MultipleRoutes(t *testing.T) {
-	dir := t.TempDir()
-	path := writeTSFile(t, dir, "api.ts", `import express from 'express';
+	nodes, _ := analyzeTS(t, tsSource{"api.ts", `import express from 'express';
 
 const app = express();
 app.get('/users', getUsers);
 app.post('/users', createUser);
 app.delete('/users/:id', deleteUser);
-`)
+`})
 
-	a := New()
-	nodes, _, err := a.Analyze(path)
-	if err != nil {
-		t.Fatalf("Analyze failed: %v", err)
-	}
-
-	endpointCount := 0
-	for _, n := range nodes {
-		if n.Type == model.NodeEndpoint {
-			endpointCount++
-		}
-	}
-	if endpointCount != 3 {
-		t.Fatalf("expected 3 endpoints, got %d", endpointCount)
+	if got := len(endpoints(nodes)); got != 3 {
+		t.Fatalf("expected 3 endpoints, got %d", got)
 	}
 }
 
 func TestAnalyze_TSXFile(t *testing.T) {
-	dir := t.TempDir()
-	path := writeTSFile(t, dir, "component.tsx", `import React from 'react';
+	nodes, _ := analyzeTS(t, tsSource{"component.tsx", `import React from 'react';
 
 const App: React.FC = () => {
   return <div>Hello</div>;
 };
 
 export default App;
-`)
+`})
 
-	a := New()
-	nodes, _, err := a.Analyze(path)
-	if err != nil {
-		t.Fatalf("TSX parsing failed: %v", err)
-	}
-
-	foundMod := false
-	for _, n := range nodes {
-		if n.Type == model.NodeModule && n.Name == "component" {
-			foundMod = true
-		}
-	}
-	if !foundMod {
+	if !slices.ContainsFunc(nodes, moduleNamed("component")) {
 		t.Fatal("expected module node for TSX file")
 	}
 }
 
 func TestAnalyze_NestJSController(t *testing.T) {
-	dir := t.TempDir()
-	path := writeTSFile(t, dir, "users.controller.ts", `import { Controller, Get, Post } from '@nestjs/common';
+	nodes, _ := analyzeTS(t, tsSource{"users.controller.ts", `import { Controller, Get, Post } from '@nestjs/common';
 
 @Controller('/users')
 export class UsersController {
@@ -266,36 +168,23 @@ export class UsersController {
     return {};
   }
 }
-`)
+`})
 
-	a := New()
-	nodes, _, err := a.Analyze(path)
-	if err != nil {
-		t.Fatalf("Analyze failed: %v", err)
-	}
-
-	endpointCount := 0
-	methods := map[string]bool{}
-	for _, n := range nodes {
-		if n.Type == model.NodeEndpoint {
-			endpointCount++
-			methods[n.Properties["method"]] = true
-			if n.Properties["framework"] != "nestjs" {
-				t.Fatalf("expected framework nestjs, got %s", n.Properties["framework"])
-			}
+	var methods []string
+	for _, n := range endpoints(nodes) {
+		if n.Properties["framework"] != "nestjs" {
+			t.Fatalf("expected framework nestjs, got %s", n.Properties["framework"])
 		}
+		methods = append(methods, n.Properties["method"])
 	}
-	if endpointCount != 2 {
-		t.Fatalf("expected 2 endpoints, got %d", endpointCount)
-	}
-	if !methods["get"] || !methods["post"] {
-		t.Fatalf("expected get and post methods, got %v", methods)
+	slices.Sort(methods)
+	if got := strings.Join(methods, ","); got != "get,post" {
+		t.Fatalf("expected get and post endpoints, got %v", methods)
 	}
 }
 
 func TestAnalyze_NestJSControllerPath(t *testing.T) {
-	dir := t.TempDir()
-	path := writeTSFile(t, dir, "items.controller.ts", `import { Controller, Get, Post, Delete } from '@nestjs/common';
+	nodes, _ := analyzeTS(t, tsSource{"items.controller.ts", `import { Controller, Get, Post, Delete } from '@nestjs/common';
 
 @Controller('/items')
 export class ItemsController {
@@ -308,41 +197,26 @@ export class ItemsController {
   @Delete(':id')
   remove() {}
 }
-`)
-
-	a := New()
-	nodes, _, err := a.Analyze(path)
-	if err != nil {
-		t.Fatalf("Analyze failed: %v", err)
-	}
+`})
 
 	routes := map[string]string{}
-	for _, n := range nodes {
-		if n.Type == model.NodeEndpoint {
-			routes[n.Properties["method"]] = n.Properties["route"]
-		}
+	for _, n := range endpoints(nodes) {
+		routes[n.Properties["method"]] = n.Properties["route"]
 	}
-
-	expected := map[string]string{
+	want := map[string]string{
 		"get":    "/items/:id",
 		"post":   "/items/batch",
 		"delete": "/items/:id",
 	}
-
-	for method, wantRoute := range expected {
-		gotRoute, ok := routes[method]
-		if !ok {
-			t.Fatalf("missing %s endpoint", method)
-		}
-		if gotRoute != wantRoute {
-			t.Fatalf("expected %s route %q, got %q", method, wantRoute, gotRoute)
+	for method, wantRoute := range want {
+		if got := routes[method]; got != wantRoute {
+			t.Fatalf("expected %s route %q, got %q (all: %v)", method, wantRoute, got, routes)
 		}
 	}
 }
 
 func TestAnalyze_NestJSInjectable(t *testing.T) {
-	dir := t.TempDir()
-	path := writeTSFile(t, dir, "users.service.ts", `import { Injectable } from '@nestjs/common';
+	nodes, edges := analyzeTS(t, tsSource{"users.service.ts", `import { Injectable } from '@nestjs/common';
 
 @Injectable()
 export class UsersService {
@@ -350,68 +224,36 @@ export class UsersService {
     return [];
   }
 }
-`)
+`})
 
-	a := New()
-	nodes, edges, err := a.Analyze(path)
-	if err != nil {
-		t.Fatalf("Analyze failed: %v", err)
-	}
-
-	foundInjectable := false
-	for _, n := range nodes {
-		if n.Properties != nil && n.Properties["injectable"] == "true" {
-			foundInjectable = true
-			if n.Name != "UsersService" {
-				t.Fatalf("expected injectable name UsersService, got %s", n.Name)
-			}
-		}
-	}
-	if !foundInjectable {
+	i := slices.IndexFunc(nodes, func(n *model.Node) bool { return n.Properties["injectable"] == "true" })
+	if i < 0 {
 		t.Fatal("expected to find @Injectable service node")
 	}
-
-	foundProvides := false
-	for _, e := range edges {
-		if e.Label == "provides" {
-			foundProvides = true
-		}
+	if nodes[i].Name != "UsersService" {
+		t.Fatalf("expected injectable name UsersService, got %s", nodes[i].Name)
 	}
-	if !foundProvides {
+	if !slices.ContainsFunc(edges, func(e *model.Edge) bool { return e.Label == "provides" }) {
 		t.Fatal("expected 'provides' edge for injectable service")
 	}
 }
 
 func TestAnalyze_InvalidFile(t *testing.T) {
-	dir := t.TempDir()
-	path := writeTSFile(t, dir, "bad.ts", `}{}{not valid anything at all {{{{`)
-
-	a := New()
 	// tree-sitter recovers gracefully from parse errors; should not crash
-	_, _, err := a.Analyze(path)
-	if err != nil {
-		t.Fatalf("tree-sitter should handle invalid input gracefully, got: %v", err)
-	}
+	analyzeTS(t, tsSource{"bad.ts", `}{}{not valid anything at all {{{{`})
 }
 
 func TestExtensions(t *testing.T) {
-	a := New()
-	exts := a.Extensions()
-	if len(exts) != 3 {
-		t.Fatalf("expected 3 extensions, got %d", len(exts))
-	}
-	expected := map[string]bool{".ts": true, ".tsx": true, ".svelte": true}
-	for _, ext := range exts {
-		if !expected[ext] {
-			t.Fatalf("unexpected extension: %s", ext)
-		}
+	exts := New().Extensions()
+	slices.Sort(exts)
+	if got := strings.Join(exts, " "); got != ".svelte .ts .tsx" {
+		t.Fatalf("expected .ts, .tsx and .svelte, got %v", exts)
 	}
 }
 
 func TestLanguage(t *testing.T) {
-	a := New()
-	if a.Language() != "typescript" {
-		t.Fatalf("expected 'typescript', got %s", a.Language())
+	if got := New().Language(); got != "typescript" {
+		t.Fatalf("expected 'typescript', got %s", got)
 	}
 }
 
@@ -419,27 +261,12 @@ func TestLanguage(t *testing.T) {
 // return a stub module node with skipped=size and no edges. Defends against
 // the same DoS surface as the Python analyzer; see beads-he5.
 func TestAnalyze_OversizedFileSkipsParsing(t *testing.T) {
-	dir := t.TempDir()
-	big := make([]byte, maxFileBytes+1024)
-	for i := range big {
-		big[i] = ' '
-	}
-	path := writeTSFile(t, dir, "huge.ts", string(big))
+	nodes, edges := analyzeTS(t, tsSource{"huge.ts", strings.Repeat(" ", maxFileBytes+1024)})
 
-	nodes, edges, err := New().Analyze(path)
-	if err != nil {
-		t.Fatalf("Analyze: %v", err)
+	if len(nodes) != 1 || len(edges) != 0 {
+		t.Fatalf("want 1 stub node and 0 edges over cap, got %d nodes, %d edges", len(nodes), len(edges))
 	}
-	if len(nodes) != 1 {
-		t.Fatalf("want 1 stub node, got %d", len(nodes))
-	}
-	if nodes[0].Type != model.NodeModule {
-		t.Fatalf("want module node, got %s", nodes[0].Type)
-	}
-	if nodes[0].Properties["skipped"] != "size" {
-		t.Fatalf("expected skipped=size, got %v", nodes[0].Properties)
-	}
-	if len(edges) != 0 {
-		t.Fatalf("want 0 edges over cap, got %d", len(edges))
+	if nodes[0].Type != model.NodeModule || nodes[0].Properties["skipped"] != "size" {
+		t.Fatalf("want module node with skipped=size, got %s %v", nodes[0].Type, nodes[0].Properties)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/olgasafonova/ridge/internal/model"
@@ -86,7 +87,8 @@ func DetectBoundaries(rootPath string) (*BoundaryResult, error) {
 		return nil, err
 	}
 
-	markers, err := collectBoundaryMarkers(absRoot)
+	root := projectRoot(absRoot)
+	markers, err := root.collectMarkers()
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +102,7 @@ func DetectBoundaries(rootPath string) (*BoundaryResult, error) {
 		Ambiguous: ambiguous,
 	}
 
-	result.Boundaries = buildBoundaries(result.Boundaries, absRoot, markers)
+	result.Boundaries = root.buildBoundaries(markers)
 	result.Signals.DeployableUnits = countDeployableUnits(result.Boundaries)
 	return result, nil
 }
@@ -111,52 +113,76 @@ func DetectBoundaries(rootPath string) (*BoundaryResult, error) {
 func countDeployableUnits(boundaries []Boundary) int {
 	count := 0
 	for _, b := range boundaries {
-		if b.Type == "service" || hasMarker(b, "Dockerfile") {
+		if b.Type == "service" || b.hasDockerfile() {
 			count++
 		}
 	}
 	return count
 }
 
-// hasMarker reports whether the boundary carries the named marker file.
-func hasMarker(b Boundary, marker string) bool {
-	for _, m := range b.Markers {
-		if m == marker {
+// hasDockerfile reports whether the boundary carries a Dockerfile marker.
+func (b Boundary) hasDockerfile() bool {
+	return slices.Contains(b.Markers, "Dockerfile")
+}
+
+// projectRoot is the absolute path of the project being scanned. Marker
+// paths are recorded relative to it, and its methods turn them into
+// boundaries.
+type projectRoot string
+
+// collectMarkers walks the tree once and returns every project-level marker
+// we recognize: per-language manifests, container files, workspace configs,
+// k8s manifests, and cmd/* subdirectories.
+func (root projectRoot) collectMarkers() (*boundaryMarkers, error) {
+	m := &boundaryMarkers{}
+	err := filepath.WalkDir(string(root), func(path string, d os.DirEntry, walkErr error) error {
+		switch {
+		case walkErr != nil:
+			return nil
+		case d.IsDir():
+			return m.visitDir(path, d)
+		default:
+			classifyMarkerFile(m, fileLoc{name: d.Name(), rel: root.rel(path)})
+			return nil
+		}
+	})
+	m.hasPnpmWorkspace = m.pnpmListsPackages(root)
+	return m, err
+}
+
+// visitDir skips directories that hold no project markers and records the
+// subdirectories of a cmd/ directory.
+func (m *boundaryMarkers) visitDir(path string, d os.DirEntry) error {
+	if boundarySkipDirs[d.Name()] {
+		return filepath.SkipDir
+	}
+	if d.Name() != "cmd" {
+		return nil
+	}
+	entries, _ := os.ReadDir(path)
+	for _, e := range entries {
+		if e.IsDir() {
+			m.cmdDirs = append(m.cmdDirs, filepath.Join(path, e.Name()))
+		}
+	}
+	return nil
+}
+
+// pnpmListsPackages reports whether one of the pnpm-workspace.yaml files
+// found (paths relative to root) lists packages.
+func (m *boundaryMarkers) pnpmListsPackages(root projectRoot) bool {
+	for _, rel := range m.pnpmWorkspaces {
+		if pnpmWorkspaceListsPackages(filepath.Join(string(root), rel)) {
 			return true
 		}
 	}
 	return false
 }
 
-// collectBoundaryMarkers walks the tree once and returns every project-level
-// marker we recognize: per-language manifests, container files, workspace
-// configs, k8s manifests, and cmd/* subdirectories.
-func collectBoundaryMarkers(absRoot string) (*boundaryMarkers, error) {
-	m := &boundaryMarkers{}
-	err := filepath.WalkDir(absRoot, func(path string, d os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return nil
-		}
-		if d.IsDir() {
-			if boundarySkipDirs[d.Name()] {
-				return filepath.SkipDir
-			}
-			if d.Name() == "cmd" {
-				m.cmdDirs = append(m.cmdDirs, listSubdirs(path)...)
-			}
-			return nil
-		}
-		rel, _ := filepath.Rel(absRoot, path)
-		classifyMarkerFile(m, fileLoc{name: d.Name(), rel: rel})
-		return nil
-	})
-	for _, rel := range m.pnpmWorkspaces {
-		if pnpmWorkspaceListsPackages(filepath.Join(absRoot, rel)) {
-			m.hasPnpmWorkspace = true
-			break
-		}
-	}
-	return m, err
+// rel returns path relative to the root.
+func (root projectRoot) rel(path string) string {
+	rel, _ := filepath.Rel(string(root), path)
+	return rel
 }
 
 // fileLoc is a marker file's basename plus its relative path inside the
@@ -185,54 +211,36 @@ func isInDeployDir(loc fileLoc) bool {
 	return strings.Contains(dir, "k8s") || strings.Contains(dir, "kubernetes") || strings.Contains(dir, "deploy")
 }
 
-// listSubdirs returns absolute paths of every direct subdirectory under path.
-func listSubdirs(path string) []string {
-	var out []string
-	entries, _ := os.ReadDir(path)
-	for _, e := range entries {
-		if e.IsDir() {
-			out = append(out, filepath.Join(path, e.Name()))
-		}
-	}
-	return out
-}
-
 // buildBoundaries turns the collected markers into a deduped Boundary slice.
 // Order matches the original implementation: Go modules, cmd dirs, Dockerfiles
 // (which augment existing entries), then Python/Rust/Maven/Gradle modules.
-func buildBoundaries(boundaries []Boundary, absRoot string, m *boundaryMarkers) []Boundary {
+func (root projectRoot) buildBoundaries(m *boundaryMarkers) []Boundary {
+	var boundaries []Boundary
 	for _, mod := range m.goMods {
-		dir := filepath.Dir(mod)
-		boundaries = append(boundaries, Boundary{
-			Name:    boundaryName(dir, absRoot),
-			Path:    dir,
-			Type:    "module",
-			Markers: []string{"go.mod"},
-		})
+		boundaries = append(boundaries, root.boundaryAt(mod, boundaryKind{typ: "module", marker: "go.mod"}))
 	}
 	for _, cmd := range m.cmdDirs {
-		rel, _ := filepath.Rel(absRoot, cmd)
 		boundaries = append(boundaries, Boundary{
 			Name:    filepath.Base(cmd),
-			Path:    rel,
+			Path:    root.rel(cmd),
 			Type:    "service",
 			Markers: []string{"cmd/ directory"},
 		})
 	}
 	for _, df := range m.dockerfiles {
-		boundaries = appendOrAugment(boundaries, boundaryAt(df, absRoot, boundaryKind{typ: "service", marker: "Dockerfile"}), augmentExisting)
+		boundaries = appendOrAugment(boundaries, root.boundaryAt(df, boundaryKind{typ: "service", marker: "Dockerfile"}), augmentExisting)
 	}
 	for _, py := range m.pyProjects {
-		boundaries = appendOrAugment(boundaries, boundaryAt(py, absRoot, boundaryKind{typ: "module", marker: filepath.Base(py)}), skipExisting)
+		boundaries = appendOrAugment(boundaries, root.boundaryAt(py, boundaryKind{typ: "module", marker: filepath.Base(py)}), skipExisting)
 	}
 	for _, cargo := range m.cargoTomls {
-		boundaries = appendOrAugment(boundaries, boundaryAt(cargo, absRoot, boundaryKind{typ: "module", marker: "Cargo.toml"}), skipExisting)
+		boundaries = appendOrAugment(boundaries, root.boundaryAt(cargo, boundaryKind{typ: "module", marker: "Cargo.toml"}), skipExisting)
 	}
 	for _, pom := range m.pomXMLs {
-		boundaries = appendOrAugment(boundaries, boundaryAt(pom, absRoot, boundaryKind{typ: "module", marker: "pom.xml"}), skipExisting)
+		boundaries = appendOrAugment(boundaries, root.boundaryAt(pom, boundaryKind{typ: "module", marker: "pom.xml"}), skipExisting)
 	}
 	for _, gradle := range m.gradleBuilds {
-		boundaries = appendOrAugment(boundaries, boundaryAt(gradle, absRoot, boundaryKind{typ: "module", marker: filepath.Base(gradle)}), skipExisting)
+		boundaries = appendOrAugment(boundaries, root.boundaryAt(gradle, boundaryKind{typ: "module", marker: filepath.Base(gradle)}), skipExisting)
 	}
 	return boundaries
 }
@@ -252,11 +260,17 @@ type boundaryKind struct {
 	marker string // file name to record on the Boundary
 }
 
-// boundaryAt builds a Boundary from a marker file's relative path.
-func boundaryAt(markerPath, absRoot string, kind boundaryKind) Boundary {
+// boundaryAt builds a Boundary from a marker file's relative path. It is
+// named after its directory, or after the project when the marker sits at
+// the root.
+func (root projectRoot) boundaryAt(markerPath string, kind boundaryKind) Boundary {
 	dir := filepath.Dir(markerPath)
+	name := filepath.Base(dir)
+	if dir == "." {
+		name = filepath.Base(string(root))
+	}
 	return Boundary{
-		Name:    boundaryName(dir, absRoot),
+		Name:    name,
 		Path:    dir,
 		Type:    kind.typ,
 		Markers: []string{kind.marker},
@@ -276,15 +290,6 @@ func appendOrAugment(boundaries []Boundary, b Boundary, mode dedupMode) []Bounda
 		return boundaries
 	}
 	return append(boundaries, b)
-}
-
-// boundaryName returns the directory's basename, falling back to the project
-// root's basename when dir is "." (the project root itself).
-func boundaryName(dir, absRoot string) string {
-	if dir == "." {
-		return filepath.Base(absRoot)
-	}
-	return filepath.Base(dir)
 }
 
 // topologySignal aggregates the marker counts and flags that drive
