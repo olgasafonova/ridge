@@ -55,14 +55,14 @@ func (r *ValidationReport) add(other ValidationReport) {
 // nothing; a typo in either pattern would otherwise look like a clean pass.
 // A require_dependency rule whose to matches nothing is still evaluated: every
 // source then violates it, which is a real finding.
-func unmatchedReason(graph *model.ArchGraph, rule Rule, rootPath string) string {
-	if len(findMatchingNodes(graph, rule.From, rootPath)) == 0 {
+func (rs ruleScope) unmatchedReason(rule Rule) string {
+	if len(rs.matching(rule.From)) == 0 {
 		return "from pattern matched no nodes"
 	}
 	if rule.Type != "no_dependency" {
 		return ""
 	}
-	if len(findMatchingNodes(graph, rule.To, rootPath)) == 0 {
+	if len(rs.matching(rule.To)) == 0 {
 		return "to pattern matched no nodes"
 	}
 	return ""
@@ -72,10 +72,11 @@ func unmatchedReason(graph *model.ArchGraph, rule Rule, rootPath string) string 
 // each rule whose patterns leave nothing to evaluate. The rules that can run
 // go to CheckCustomRules unchanged.
 func CheckCustomRulesReport(graph *model.ArchGraph, rules *RulesConfig, rootPath string) ValidationReport {
+	scope := ruleScope{graph: graph, root: rootPath}
 	var report ValidationReport
 	runnable := &RulesConfig{}
 	for _, rule := range rules.Rules {
-		if reason := unmatchedReason(graph, rule, rootPath); reason != "" {
+		if reason := scope.unmatchedReason(rule); reason != "" {
 			report.Unchecked = append(report.Unchecked, Unchecked{Check: rule.Name, Subject: rule.Type, Reason: reason})
 			continue
 		}
