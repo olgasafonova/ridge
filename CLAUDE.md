@@ -58,6 +58,10 @@ make check       # fmt-check + vet + test
 2. Register in `internal/scanner/scanner.go` file extension mapping
 3. Add test fixtures in `testdata/`
 
+## CodeScene
+
+After changing code, run `code_health_review` on the changed files. If Code Health drops, fix the issues, run the review again, and use `code_health_score` to confirm the result. Before finishing, run `pre_commit_code_health_safeguard` and only stop when it passes.
+
 
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:ca08a54f -->
 ## Beads Issue Tracker
