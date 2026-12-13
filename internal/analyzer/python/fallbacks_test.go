@@ -60,3 +60,17 @@ from ..pkg.sub import x
 		t.Fatalf("dependency labels = %v, want %v", got, want)
 	}
 }
+
+// String prefixes (r, b, f, u, in any case or pair) are not part of the route.
+func TestAnalyze_PrefixedStringRoutes(t *testing.T) {
+	nodes, _ := analyzePy(t, pySource{"urls.py", `urlpatterns = [re_path(r'^y$', view), path(Rb"raw/", view), path(f'/u/{id}', view)]
+`})
+	want := []endpoint{
+		{route: "^y$", method: "re_path", framework: "django"},
+		{route: "raw/", method: "path", framework: "django"},
+		{route: "/u/{id}", method: "path", framework: "django"},
+	}
+	if got := endpointSummaries(nodes); !slices.Equal(got, want) {
+		t.Fatalf("endpoints = %+v, want %+v", got, want)
+	}
+}

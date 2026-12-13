@@ -48,7 +48,7 @@ func (a *Analyzer) Clone() scanner.Analyzer {
 // pyAnalyzerVersion is the cache-invalidation key for this analyzer. Bump it
 // when emitted Nodes/Edges change shape or when detector logic changes
 // (added/removed framework, new infra classification, schema migrations).
-const pyAnalyzerVersion = "py-v2"
+const pyAnalyzerVersion = "py-v3"
 
 // Signature returns the analyzer's behavior version used for cache invalidation.
 func (a *Analyzer) Signature() string {
@@ -609,14 +609,25 @@ func moduleSkippedForSize(file common.SourceFile, info os.FileInfo) *model.Node 
 	}
 }
 
-// stringValue returns a Python string literal's text with its quotes removed.
+// stringValue returns the text between a Python string literal's opening
+// token (any r/b/f/u prefix plus the quotes) and its closing quotes. An
+// f-string keeps its {placeholders}. A literal tree-sitter could not split
+// is returned whole.
 func (s source) stringValue(literal *sitter.Node) string {
-	raw := s.text(literal)
-	// Triple-quoted strings first, then single/double quoted.
-	for _, q := range []string{`"""`, `'''`, `"`, `'`} {
-		if strings.HasPrefix(raw, q) && strings.HasSuffix(raw, q) {
-			return raw[len(q) : len(raw)-len(q)]
+	start := findChildByType(literal, "string_start")
+	end := findChildByType(literal, "string_end")
+	if start == nil || end == nil {
+		return s.text(literal)
+	}
+	return string(s[start.EndByte():end.StartByte()])
+}
+
+// findChildByType returns the first direct child with the given type, or nil.
+func findChildByType(node *sitter.Node, typ string) *sitter.Node {
+	for i := 0; i < int(node.ChildCount()); i++ {
+		if child := node.Child(i); child.Type() == typ {
+			return child
 		}
 	}
-	return raw
+	return nil
 }
