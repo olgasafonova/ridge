@@ -92,85 +92,79 @@ func (a *Analyzer) AnalyzeRooted(scanRoot, path string) ([]*model.Node, []*model
 	defer tree.Close()
 	root := tree.RootNode()
 
-	modID := file.ModuleID()
+	pf := pyFile{src: source(src), modID: file.ModuleID(), file: file}
+	pf.framework = pf.src.detectFramework(root)
 
-	var nodes []*model.Node
-	var edges []*model.Edge
-
-	nodes = append(nodes, &model.Node{
-		ID:       modID,
+	nodes := []*model.Node{{
+		ID:       pf.modID,
 		Name:     file.ModuleName(),
 		Type:     model.NodeModule,
 		Language: "python",
 		Path:     filepath.Dir(path),
-	})
+	}}
+	var edges []*model.Edge
 
-	// Extract imports
-	importNodes, importEdges := extractImports(root, src, modID)
+	importNodes, importEdges := pf.extractImports(root)
 	nodes = append(nodes, importNodes...)
 	edges = append(edges, importEdges...)
 
-	// Detect framework from imports before extracting routes
-	rc := routeContext{
-		src:       src,
-		modID:     modID,
-		file:      file,
-		framework: detectFramework(root, src),
-	}
-
-	// Extract route handlers (Flask/FastAPI decorators)
-	routeNodes, routeEdges := extractRoutes(root, rc)
+	// Route handlers (Flask/FastAPI decorators)
+	routeNodes, routeEdges := pf.extractRoutes(root)
 	nodes = append(nodes, routeNodes...)
 	edges = append(edges, routeEdges...)
 
-	// Extract Django URL patterns (urls.py files with path()/re_path() calls)
+	// Django URL patterns (urls.py files with path()/re_path() calls)
 	if strings.HasSuffix(filepath.Base(path), "urls.py") {
-		djangoNodes, djangoEdges := extractDjangoURLPatterns(root, src, modID, file)
+		djangoNodes, djangoEdges := pf.extractDjangoURLPatterns(root)
 		nodes = append(nodes, djangoNodes...)
 		edges = append(edges, djangoEdges...)
 	}
 
-	// Detect outbound HTTP client calls
-	callNodes, callEdges := extractHTTPCalls(root, src, modID)
+	// Outbound HTTP client calls
+	callNodes, callEdges := pf.extractHTTPCalls(root)
 	nodes = append(nodes, callNodes...)
 	edges = append(edges, callEdges...)
 
 	return nodes, edges, nil
 }
 
+// source is a parsed file's bytes; tree-sitter nodes index into it.
+type source []byte
+
+// text returns the source text a node spans.
+func (s source) text(n *sitter.Node) string {
+	return n.Content(s)
+}
+
+// pyFile is one parsed Python file: its source, module ID, location, and the
+// web framework its imports name.
+type pyFile struct {
+	src       source
+	modID     string
+	file      common.SourceFile
+	framework string
+}
+
 // extractImports walks the root's children for import and from-import statements.
-func extractImports(root *sitter.Node, src []byte, modID string) ([]*model.Node, []*model.Edge) {
+func (f pyFile) extractImports(root *sitter.Node) ([]*model.Node, []*model.Edge) {
 	var nodes []*model.Node
 	var edges []*model.Edge
 
 	for i := 0; i < int(root.ChildCount()); i++ {
-		child := root.Child(i)
-		var importPath string
-
-		switch child.Type() {
-		case "import_statement":
-			// import os, import sqlalchemy
-			importPath = extractDottedName(child, src)
-		case "import_from_statement":
-			// from flask import Flask
-			importPath = extractFromModule(child, src)
-		default:
-			continue
-		}
-
+		importPath := f.src.importPath(root.Child(i))
 		if importPath == "" {
 			continue
 		}
 
 		edges = append(edges, &model.Edge{
-			Source:     modID,
+			Source:     f.modID,
 			Target:     "import:" + importPath,
 			Type:       model.EdgeDependency,
 			Label:      importPath,
 			Confidence: 0.9,
 		})
 
-		infraNodes, infraEdges := common.ClassifyImport(importPath, modID, infraPatterns, ".")
+		infraNodes, infraEdges := common.ClassifyImport(importPath, f.modID, infraPatterns, ".")
 		nodes = append(nodes, infraNodes...)
 		edges = append(edges, infraEdges...)
 	}
@@ -178,31 +172,36 @@ func extractImports(root *sitter.Node, src []byte, modID string) ([]*model.Node,
 	return nodes, edges
 }
 
-// extractDottedName gets the module name from an import_statement.
-func extractDottedName(node *sitter.Node, src []byte) string {
+// importPath returns the module an import or from-import statement names
+// (import os, from flask import Flask), or "" for any other node.
+func (s source) importPath(stmt *sitter.Node) string {
+	switch stmt.Type() {
+	case "import_statement":
+		return s.dottedName(stmt)
+	case "import_from_statement":
+		return s.fromModule(stmt)
+	}
+	return ""
+}
+
+// dottedName gets the module name from an import_statement.
+func (s source) dottedName(node *sitter.Node) string {
 	for i := 0; i < int(node.ChildCount()); i++ {
 		child := node.Child(i)
 		if child.Type() == "dotted_name" {
-			return child.Content(src)
+			return s.text(child)
 		}
 	}
 	return ""
 }
 
-// extractFromModule gets the module name from an import_from_statement.
-func extractFromModule(node *sitter.Node, src []byte) string {
-	moduleName := node.ChildByFieldName("module_name")
-	if moduleName != nil {
-		return moduleName.Content(src)
+// fromModule gets the module name from an import_from_statement.
+func (s source) fromModule(node *sitter.Node) string {
+	if moduleName := node.ChildByFieldName("module_name"); moduleName != nil {
+		return s.text(moduleName)
 	}
-	// Fallback: find the dotted_name or relative_import child
-	for i := 0; i < int(node.ChildCount()); i++ {
-		child := node.Child(i)
-		if child.Type() == "dotted_name" {
-			return child.Content(src)
-		}
-	}
-	return ""
+	// Fallback: the first dotted_name child.
+	return s.dottedName(node)
 }
 
 // infraPatterns defines Python infrastructure package patterns.
@@ -244,18 +243,9 @@ var httpMethods = map[string]bool{
 }
 
 // detectFramework checks imports to determine the web framework in use.
-func detectFramework(root *sitter.Node, src []byte) string {
+func (s source) detectFramework(root *sitter.Node) string {
 	for i := 0; i < int(root.ChildCount()); i++ {
-		child := root.Child(i)
-		var importPath string
-		switch child.Type() {
-		case "import_statement":
-			importPath = extractDottedName(child, src)
-		case "import_from_statement":
-			importPath = extractFromModule(child, src)
-		default:
-			continue
-		}
+		importPath := s.importPath(root.Child(i))
 		if strings.HasPrefix(importPath, "fastapi") {
 			return "fastapi"
 		}
@@ -266,18 +256,8 @@ func detectFramework(root *sitter.Node, src []byte) string {
 	return "unknown"
 }
 
-// routeContext bundles the per-file inputs that route extraction needs so
-// the function signature stays below the Go arg threshold and the inner
-// callback can read as a single delegation.
-type routeContext struct {
-	src       []byte
-	modID     string
-	file      common.SourceFile
-	framework string
-}
-
 // extractRoutes finds Flask/FastAPI route decorators.
-func extractRoutes(root *sitter.Node, rc routeContext) ([]*model.Node, []*model.Edge) {
+func (f pyFile) extractRoutes(root *sitter.Node) ([]*model.Node, []*model.Edge) {
 	var nodes []*model.Node
 	var edges []*model.Edge
 
@@ -290,7 +270,7 @@ func extractRoutes(root *sitter.Node, rc routeContext) ([]*model.Node, []*model.
 			if child.Type() != "decorator" {
 				continue
 			}
-			if n, e, ok := buildRouteFromDecorator(child, node, rc); ok {
+			if n, e, ok := f.routeFromDecorator(child, node); ok {
 				nodes = append(nodes, n)
 				edges = append(edges, e)
 			}
@@ -300,32 +280,38 @@ func extractRoutes(root *sitter.Node, rc routeContext) ([]*model.Node, []*model.
 	return nodes, edges
 }
 
-// buildRouteFromDecorator parses one decorator and returns the endpoint node,
+// decoratorRoute is the HTTP method and path of a route decorator such as
+// @app.get('/users'). An empty path means no route was found.
+type decoratorRoute struct {
+	method string
+	path   string
+}
+
+// routeFromDecorator parses one decorator and returns the endpoint node,
 // "serves" edge, and ok=true when the decorator carries an HTTP route.
-func buildRouteFromDecorator(decorator, defNode *sitter.Node, rc routeContext) (*model.Node, *model.Edge, bool) {
-	method, routePath := extractDecoratorRoute(decorator, rc.src)
-	if routePath == "" {
+func (f pyFile) routeFromDecorator(decorator, defNode *sitter.Node) (*model.Node, *model.Edge, bool) {
+	route := f.src.decoratorRoute(decorator)
+	if route.path == "" {
 		return nil, nil, false
 	}
 	line := int(defNode.StartPoint().Row) + 1
-	endpointID := rc.file.EndpointID(line)
-	fw := resolveFramework(rc.framework, method)
+	endpointID := f.file.EndpointID(line)
 
 	node := &model.Node{
 		ID:       endpointID,
-		Name:     fmt.Sprintf("%s %s", strings.ToUpper(method), routePath),
+		Name:     fmt.Sprintf("%s %s", strings.ToUpper(route.method), route.path),
 		Type:     model.NodeEndpoint,
 		Language: "python",
-		Path:     rc.file.Path,
+		Path:     f.file.Path,
 		Properties: map[string]string{
-			"method":    method,
-			"route":     routePath,
+			"method":    route.method,
+			"route":     route.path,
 			"line":      fmt.Sprintf("%d", line),
-			"framework": fw,
+			"framework": f.frameworkFor(route),
 		},
 	}
 	edge := &model.Edge{
-		Source:     rc.modID,
+		Source:     f.modID,
 		Target:     endpointID,
 		Type:       model.EdgeAPICall,
 		Label:      "serves",
@@ -334,68 +320,67 @@ func buildRouteFromDecorator(decorator, defNode *sitter.Node, rc routeContext) (
 	return node, edge, true
 }
 
-// resolveFramework picks a concrete framework label when import detection
+// frameworkFor picks a concrete framework label when import detection
 // returned "unknown": "route" is Flask-typical, anything else maps to FastAPI.
-func resolveFramework(detected, method string) string {
-	if detected != "unknown" {
-		return detected
+func (f pyFile) frameworkFor(route decoratorRoute) string {
+	if f.framework != "unknown" {
+		return f.framework
 	}
-	if method == "route" {
+	if route.method == "route" {
 		return "flask"
 	}
 	return "fastapi"
 }
 
-// extractDecoratorRoute parses a decorator like @app.route('/path') or @app.get('/path').
-func extractDecoratorRoute(decorator *sitter.Node, src []byte) (method, routePath string) {
+// decoratorRoute parses a decorator like @app.route('/path') or @app.get('/path').
+func (s source) decoratorRoute(decorator *sitter.Node) decoratorRoute {
+	var route decoratorRoute
 	common.WalkTree(decorator, func(node *sitter.Node) {
-		if routePath != "" {
+		if route.path != "" {
 			return // already found
 		}
-		m, p, ok := parseRouteCall(node, src)
-		if !ok {
-			return
+		if found, ok := s.routeCall(node); ok {
+			route = found
 		}
-		method, routePath = m, p
 	})
-	return method, routePath
+	return route
 }
 
-// parseRouteCall recognizes a tree-sitter call node as @app.<httpmethod>('/path')
-// and returns (method, path, true) on success.
-func parseRouteCall(node *sitter.Node, src []byte) (string, string, bool) {
+// routeCall recognizes a tree-sitter call node as @app.<httpmethod>('/path')
+// and returns the route and true on success.
+func (s source) routeCall(node *sitter.Node) (decoratorRoute, bool) {
 	if node.Type() != "call" {
-		return "", "", false
+		return decoratorRoute{}, false
 	}
 	fn := node.ChildByFieldName("function")
 	if fn == nil || fn.Type() != "attribute" {
-		return "", "", false
+		return decoratorRoute{}, false
 	}
 	attr := fn.ChildByFieldName("attribute")
 	if attr == nil {
-		return "", "", false
+		return decoratorRoute{}, false
 	}
-	methodName := strings.ToLower(attr.Content(src))
+	methodName := strings.ToLower(s.text(attr))
 	if !httpMethods[methodName] {
-		return "", "", false
+		return decoratorRoute{}, false
 	}
 	args := node.ChildByFieldName("arguments")
 	if args == nil {
-		return "", "", false
+		return decoratorRoute{}, false
 	}
-	path := extractFirstStringArg(args, src)
+	path := s.firstStringArg(args)
 	if path == "" {
-		return "", "", false
+		return decoratorRoute{}, false
 	}
-	return methodName, path, true
+	return decoratorRoute{method: methodName, path: path}, true
 }
 
-// extractFirstStringArg finds the first string literal in an argument_list node.
-func extractFirstStringArg(args *sitter.Node, src []byte) string {
+// firstStringArg finds the first string literal in an argument_list node.
+func (s source) firstStringArg(args *sitter.Node) string {
 	for i := 0; i < int(args.ChildCount()); i++ {
 		child := args.Child(i)
 		if child.Type() == "string" {
-			return stripPythonString(child.Content(src))
+			return s.stringValue(child)
 		}
 	}
 	return ""
@@ -414,9 +399,9 @@ type djangoURLCall struct {
 	line     int
 }
 
-// matchDjangoURLCall recognizes a tree-sitter call node as path('/x', ...) or
+// djangoURLCall recognizes a tree-sitter call node as path('/x', ...) or
 // re_path(r'^x$', ...) and returns the parsed call or ok=false.
-func matchDjangoURLCall(node *sitter.Node, src []byte) (djangoURLCall, bool) {
+func (s source) djangoURLCall(node *sitter.Node) (djangoURLCall, bool) {
 	if node.Type() != "call" {
 		return djangoURLCall{}, false
 	}
@@ -424,7 +409,7 @@ func matchDjangoURLCall(node *sitter.Node, src []byte) (djangoURLCall, bool) {
 	if fn == nil {
 		return djangoURLCall{}, false
 	}
-	funcName := djangoFuncName(fn, src)
+	funcName := s.djangoFuncName(fn)
 	if !djangoURLFuncs[funcName] {
 		return djangoURLCall{}, false
 	}
@@ -432,7 +417,7 @@ func matchDjangoURLCall(node *sitter.Node, src []byte) (djangoURLCall, bool) {
 	if args == nil {
 		return djangoURLCall{}, false
 	}
-	route := extractFirstStringArg(args, src)
+	route := s.firstStringArg(args)
 	if route == "" {
 		return djangoURLCall{}, false
 	}
@@ -445,35 +430,35 @@ func matchDjangoURLCall(node *sitter.Node, src []byte) (djangoURLCall, bool) {
 
 // djangoFuncName returns the bare callee name for an identifier-form call
 // (path) or the right-hand side of an attribute-form call (urls.path).
-func djangoFuncName(fn *sitter.Node, src []byte) string {
+func (s source) djangoFuncName(fn *sitter.Node) string {
 	switch fn.Type() {
 	case "identifier":
-		return fn.Content(src)
+		return s.text(fn)
 	case "attribute":
 		if attr := fn.ChildByFieldName("attribute"); attr != nil {
-			return attr.Content(src)
+			return s.text(attr)
 		}
 	}
 	return ""
 }
 
 // extractDjangoURLPatterns finds Django path()/re_path() calls in urls.py files.
-func extractDjangoURLPatterns(root *sitter.Node, src []byte, modID string, file common.SourceFile) ([]*model.Node, []*model.Edge) {
+func (f pyFile) extractDjangoURLPatterns(root *sitter.Node) ([]*model.Node, []*model.Edge) {
 	var nodes []*model.Node
 	var edges []*model.Edge
 
 	common.WalkTree(root, func(node *sitter.Node) {
-		call, ok := matchDjangoURLCall(node, src)
+		call, ok := f.src.djangoURLCall(node)
 		if !ok {
 			return
 		}
-		endpointID := file.EndpointID(call.line)
+		endpointID := f.file.EndpointID(call.line)
 		nodes = append(nodes, &model.Node{
 			ID:       endpointID,
 			Name:     fmt.Sprintf("URL %s", call.route),
 			Type:     model.NodeEndpoint,
 			Language: "python",
-			Path:     file.Path,
+			Path:     f.file.Path,
 			Properties: map[string]string{
 				"method":    call.funcName,
 				"route":     call.route,
@@ -482,7 +467,7 @@ func extractDjangoURLPatterns(root *sitter.Node, src []byte, modID string, file 
 			},
 		})
 		edges = append(edges, &model.Edge{
-			Source:     modID,
+			Source:     f.modID,
 			Target:     endpointID,
 			Type:       model.EdgeAPICall,
 			Label:      "serves",
@@ -514,15 +499,15 @@ type httpClientCallSyntax struct {
 	method string
 }
 
-// parseHTTPClientCallSyntax recognizes a call node as `<obj>.<method>(...)`
+// httpClientCallSyntax recognizes a call node as `<obj>.<method>(...)`
 // where obj is a known HTTP client receiver and method is an HTTP verb.
-func parseHTTPClientCallSyntax(node *sitter.Node, src []byte) (httpClientCallSyntax, bool) {
+func (s source) httpClientCallSyntax(node *sitter.Node) (httpClientCallSyntax, bool) {
 	obj, attr := callAttribute(node)
 	if obj == nil || attr == nil {
 		return httpClientCallSyntax{}, false
 	}
-	methodName := strings.ToLower(attr.Content(src))
-	if !httpClientObjects[obj.Content(src)] || !httpMethods[methodName] {
+	methodName := strings.ToLower(s.text(attr))
+	if !httpClientObjects[s.text(obj)] || !httpMethods[methodName] {
 		return httpClientCallSyntax{}, false
 	}
 	args := node.ChildByFieldName("arguments")
@@ -546,16 +531,16 @@ func callAttribute(node *sitter.Node) (obj, attr *sitter.Node) {
 	return fn.ChildByFieldName("object"), fn.ChildByFieldName("attribute")
 }
 
-// matchHTTPClientCall recognizes a tree-sitter call node as an outbound HTTP
+// httpClientCall recognizes a tree-sitter call node as an outbound HTTP
 // client invocation (requests.get, httpx.post, …) and returns the parsed call
 // or ok=false. Pulled out of extractHTTPCalls so the WalkTree callback reads
 // as a single dispatch.
-func matchHTTPClientCall(node *sitter.Node, src []byte) (httpCall, bool) {
-	syntax, ok := parseHTTPClientCallSyntax(node, src)
+func (s source) httpClientCall(node *sitter.Node) (httpCall, bool) {
+	syntax, ok := s.httpClientCallSyntax(node)
 	if !ok {
 		return httpCall{}, false
 	}
-	rawURL := extractFirstStringArg(syntax.args, src)
+	rawURL := s.firstStringArg(syntax.args)
 	if rawURL == "" {
 		return httpCall{}, false
 	}
@@ -573,12 +558,12 @@ func matchHTTPClientCall(node *sitter.Node, src []byte) (httpCall, bool) {
 
 // extractHTTPCalls detects outbound HTTP calls (requests.get, httpx.post, etc.)
 // and creates service nodes for target hosts.
-func extractHTTPCalls(root *sitter.Node, src []byte, modID string) ([]*model.Node, []*model.Edge) {
+func (f pyFile) extractHTTPCalls(root *sitter.Node) ([]*model.Node, []*model.Edge) {
 	var nodes []*model.Node
 	var edges []*model.Edge
 
 	common.WalkTree(root, func(node *sitter.Node) {
-		call, ok := matchHTTPClientCall(node, src)
+		call, ok := f.src.httpClientCall(node)
 		if !ok {
 			return
 		}
@@ -592,7 +577,7 @@ func extractHTTPCalls(root *sitter.Node, src []byte, modID string) ([]*model.Nod
 			},
 		})
 		edges = append(edges, &model.Edge{
-			Source:     modID,
+			Source:     f.modID,
 			Target:     serviceID,
 			Type:       model.EdgeAPICall,
 			Label:      strings.ToUpper(call.method) + " " + call.rawURL,
@@ -624,19 +609,14 @@ func moduleSkippedForSize(file common.SourceFile, info os.FileInfo) *model.Node 
 	}
 }
 
-// stripPythonString removes quotes from Python string literals.
-func stripPythonString(s string) string {
-	// Handle triple-quoted strings
-	for _, q := range []string{`"""`, `'''`} {
-		if strings.HasPrefix(s, q) && strings.HasSuffix(s, q) {
-			return s[3 : len(s)-3]
+// stringValue returns a Python string literal's text with its quotes removed.
+func (s source) stringValue(literal *sitter.Node) string {
+	raw := s.text(literal)
+	// Triple-quoted strings first, then single/double quoted.
+	for _, q := range []string{`"""`, `'''`, `"`, `'`} {
+		if strings.HasPrefix(raw, q) && strings.HasSuffix(raw, q) {
+			return raw[len(q) : len(raw)-len(q)]
 		}
 	}
-	// Handle single/double quoted strings
-	for _, q := range []string{`"`, `'`} {
-		if strings.HasPrefix(s, q) && strings.HasSuffix(s, q) {
-			return s[1 : len(s)-1]
-		}
-	}
-	return s
+	return raw
 }
