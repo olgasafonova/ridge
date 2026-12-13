@@ -44,11 +44,11 @@ func (h *HandlerRegistry) archRegistryAdd(_ context.Context, args ArchRegistryAd
 	// Validate at the handler entry so the error message reaches the agent
 	// before any registry-internal step runs. registry.Add validates again as
 	// defense in depth.
-	if err := registry.ValidateAlias(alias); err != nil {
+	if err := registry.Alias(alias).Validate(); err != nil {
 		return nil, fmt.Errorf("invalid alias: %w", err)
 	}
 
-	if err := h.repoRegistry.Add(alias, absPath); err != nil {
+	if err := h.repoRegistry.Add(registry.Alias(alias), absPath); err != nil {
 		return nil, err
 	}
 	if err := h.repoRegistry.Save(); err != nil {
@@ -83,7 +83,7 @@ func (h *HandlerRegistry) archRegistryRemove(_ context.Context, args ArchRegistr
 		return nil, fmt.Errorf("alias is required")
 	}
 
-	if err := h.repoRegistry.Remove(args.Alias); err != nil {
+	if err := h.repoRegistry.Remove(registry.Alias(args.Alias)); err != nil {
 		return nil, err
 	}
 	if err := h.repoRegistry.Save(); err != nil {

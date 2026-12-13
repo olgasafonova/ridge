@@ -34,14 +34,19 @@ type dfsFrame struct {
 	visited   map[string]bool
 }
 
-// extend returns a frame with one more edge appended.
-func (f dfsFrame) extend(targetID, edgeType string, conf float64) dfsFrame {
+// extend returns a frame with edge e appended and conf as its confidence.
+func (f dfsFrame) extend(e *model.Edge, conf float64) dfsFrame {
 	return dfsFrame{
-		chain:     append(f.chain, targetID),
-		edgeTypes: append(f.edgeTypes, edgeType),
+		chain:     append(f.chain, e.Target),
+		edgeTypes: append(f.edgeTypes, string(e.Type)),
 		minConf:   conf,
 		visited:   f.visited,
 	}
+}
+
+// tip returns the ID of the node the chain has reached.
+func (f dfsFrame) tip() string {
+	return f.chain[len(f.chain)-1]
 }
 
 // ComputeTraces builds process traces from endpoint nodes through the resolved
@@ -54,7 +59,7 @@ func ComputeTraces(graph *model.ArchGraph) []model.ProcessTrace {
 		seen:  make(map[string]bool),
 	}
 	for _, ep := range graph.NodesByType(model.NodeEndpoint) {
-		w.dfs(ep.ID, dfsFrame{
+		w.dfs(dfsFrame{
 			chain:   []string{ep.ID},
 			minConf: 1.0,
 			visited: map[string]bool{ep.ID: true},
@@ -75,13 +80,13 @@ func buildAdjacency(edges []*model.Edge) map[string][]*model.Edge {
 	return adj
 }
 
-// dfs walks outgoing edges from nodeID, recording a trace whenever the chain
-// reaches a leaf (no outgoing edges) or a terminal node type.
-func (w *traceWalker) dfs(nodeID string, f dfsFrame) {
+// dfs walks outgoing edges from the chain's tip, recording a trace whenever
+// the chain reaches a leaf (no outgoing edges) or a terminal node type.
+func (w *traceWalker) dfs(f dfsFrame) {
 	if len(f.chain) > maxTraceDepth {
 		return
 	}
-	outgoing := w.adj[nodeID]
+	outgoing := w.adj[f.tip()]
 	if len(outgoing) == 0 {
 		w.recordLeaf(f)
 		return
@@ -101,20 +106,20 @@ func (w *traceWalker) visitEdge(e *model.Edge, f dfsFrame) {
 	if e.Confidence > 0 && e.Confidence < conf {
 		conf = e.Confidence
 	}
-	next := f.extend(e.Target, string(e.Type), conf)
+	next := f.extend(e, conf)
 
-	if w.isTerminalTarget(e.Target) {
-		w.recordTerminal(next, e.Target)
+	if w.isTerminalTarget(e) {
+		w.appendUnique(next)
 		return
 	}
 	f.visited[e.Target] = true
-	w.dfs(e.Target, next)
+	w.dfs(next)
 	delete(f.visited, e.Target)
 }
 
-// isTerminalTarget reports whether the target node's type ends a trace.
-func (w *traceWalker) isTerminalTarget(targetID string) bool {
-	n := w.graph.GetNode(targetID)
+// isTerminalTarget reports whether the type of e's target node ends a trace.
+func (w *traceWalker) isTerminalTarget(e *model.Edge) bool {
+	n := w.graph.GetNode(e.Target)
 	return n != nil && terminalNodeTypes[n.Type]
 }
 
@@ -124,16 +129,12 @@ func (w *traceWalker) recordLeaf(f dfsFrame) {
 	if len(f.chain) < 2 {
 		return
 	}
-	w.appendUnique(f, f.chain[len(f.chain)-1])
+	w.appendUnique(f)
 }
 
-// recordTerminal appends a trace ending at a terminal node (database, queue, …).
-func (w *traceWalker) recordTerminal(f dfsFrame, terminal string) {
-	w.appendUnique(f, terminal)
-}
-
-// appendUnique adds a trace if its chain key hasn't been recorded yet.
-func (w *traceWalker) appendUnique(f dfsFrame, terminal string) {
+// appendUnique adds a trace ending at the chain's tip, a leaf or a terminal
+// node (database, queue, …), if its chain key hasn't been recorded yet.
+func (w *traceWalker) appendUnique(f dfsFrame) {
 	key := strings.Join(f.chain, "|")
 	if w.seen[key] {
 		return
@@ -143,7 +144,7 @@ func (w *traceWalker) appendUnique(f dfsFrame, terminal string) {
 		EntryPoint: f.chain[0],
 		Chain:      copySlice(f.chain),
 		EdgeTypes:  copySlice(f.edgeTypes),
-		Terminal:   terminal,
+		Terminal:   f.tip(),
 		Confidence: f.minConf,
 	})
 }

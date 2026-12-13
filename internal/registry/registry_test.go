@@ -14,7 +14,7 @@ func setupTestRegistry(t *testing.T) *Registry {
 	dir := t.TempDir()
 	return &Registry{
 		Version: "1",
-		Repos:   make(map[string]Repo),
+		Repos:   make(map[Alias]Repo),
 		dir:     dir,
 	}
 }
@@ -73,8 +73,8 @@ func TestValidateAlias_RejectsPathTraversal(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := ValidateAlias(tc.alias); err == nil {
-				t.Errorf("expected ValidateAlias(%q) to error, got nil", tc.alias)
+			if err := Alias(tc.alias).Validate(); err == nil {
+				t.Errorf("expected Alias(%q).Validate() to error, got nil", tc.alias)
 			}
 		})
 	}
@@ -82,8 +82,8 @@ func TestValidateAlias_RejectsPathTraversal(t *testing.T) {
 
 func TestValidateAlias_AcceptsCommonShapes(t *testing.T) {
 	for _, alias := range []string{"myrepo", "my-repo", "my_repo", "repo.v2", "MyRepo123", "a"} {
-		if err := ValidateAlias(alias); err != nil {
-			t.Errorf("ValidateAlias(%q) unexpectedly errored: %v", alias, err)
+		if err := Alias(alias).Validate(); err != nil {
+			t.Errorf("Alias(%q).Validate() unexpectedly errored: %v", alias, err)
 		}
 	}
 }
@@ -166,7 +166,7 @@ func TestList(t *testing.T) {
 		t.Fatalf("expected 2 entries, got %d", len(entries))
 	}
 
-	byAlias := make(map[string]RepoEntry)
+	byAlias := make(map[Alias]RepoEntry)
 	for _, e := range entries {
 		byAlias[e.Alias] = e
 	}
@@ -183,54 +183,58 @@ func TestSaveAndReload(t *testing.T) {
 	dir := t.TempDir()
 	reg := &Registry{
 		Version: "1",
-		Repos:   make(map[string]Repo),
+		Repos:   make(map[Alias]Repo),
 		dir:     dir,
 	}
 
 	if err := reg.Add("test", "/tmp/test"); err != nil {
 		t.Fatalf("Add failed: %v", err)
 	}
-	reg.UpdateScanInfo("test", 10, 20, "monolith")
+	reg.UpdateScanInfo("test", ScanInfo{NodeCount: 10, EdgeCount: 20, Topology: "monolith"})
 
 	if err := reg.Save(); err != nil {
 		t.Fatalf("Save failed: %v", err)
 	}
 
-	// Reload by reading the file directly.
-	path := filepath.Join(dir, registryFile)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read failed: %v", err)
-	}
-
-	var loaded Registry
-	if err := json.Unmarshal(data, &loaded); err != nil {
-		t.Fatalf("unmarshal failed: %v", err)
-	}
-	loaded.dir = dir
-
-	repo, err := loaded.Get("test")
+	repo, err := reloadRegistry(t, dir).Get("test")
 	if err != nil {
 		t.Fatalf("Get after reload: %v", err)
 	}
-	if repo.NodeCount != 10 {
-		t.Errorf("NodeCount = %d, want 10", repo.NodeCount)
-	}
-	if repo.EdgeCount != 20 {
-		t.Errorf("EdgeCount = %d, want 20", repo.EdgeCount)
-	}
-	if repo.Topology != "monolith" {
-		t.Errorf("Topology = %q, want monolith", repo.Topology)
+	want := ScanInfo{NodeCount: 10, EdgeCount: 20, Topology: "monolith"}
+	if repo.ScanInfo != want {
+		t.Errorf("ScanInfo = %+v, want %+v", repo.ScanInfo, want)
 	}
 	if repo.LastScan.IsZero() {
 		t.Error("LastScan should be set after UpdateScanInfo")
 	}
 }
 
+// reloadRegistry reads the saved registry file in dir directly, and checks
+// that the scan fields keep their flat JSON keys (ScanInfo is embedded in
+// Repo, so a registry file written before ScanInfo existed still loads).
+func reloadRegistry(t *testing.T, dir string) *Registry {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, registryFile))
+	if err != nil {
+		t.Fatalf("read failed: %v", err)
+	}
+	for _, key := range []string{`"node_count"`, `"edge_count"`, `"topology"`} {
+		if !strings.Contains(string(data), key) {
+			t.Errorf("saved registry lacks key %s:\n%s", key, data)
+		}
+	}
+	var loaded Registry
+	if err := json.Unmarshal(data, &loaded); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	loaded.dir = dir
+	return &loaded
+}
+
 func TestUpdateScanInfoMissing(t *testing.T) {
 	reg := setupTestRegistry(t)
 	// Should not panic on missing alias.
-	reg.UpdateScanInfo("nonexistent", 1, 2, "mono")
+	reg.UpdateScanInfo("nonexistent", ScanInfo{NodeCount: 1, EdgeCount: 2, Topology: "mono"})
 }
 
 func TestStatePath(t *testing.T) {

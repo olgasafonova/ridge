@@ -32,7 +32,7 @@ func (h *HandlerRegistry) archDiff(ctx context.Context, args ArchDiffArgs) (*mod
 	if args.SnapshotFile == "" {
 		return nil, fmt.Errorf("snapshot_file is required")
 	}
-	if err := safepath.ValidateOutputPath(args.SnapshotFile, path); err != nil {
+	if err := (safepath.OutputPath{File: args.SnapshotFile, BaseDir: path}).Validate(); err != nil {
 		return nil, fmt.Errorf("invalid snapshot file path: %w", err)
 	}
 

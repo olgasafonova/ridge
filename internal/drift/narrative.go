@@ -12,8 +12,7 @@ import (
 // 1 sentence for an empty diff and 2-5 sentences otherwise. No LLM calls;
 // the function is deterministic templating built from the structured diff.
 func Narrate(report *model.DiffReport) string {
-	baseRef := refOrDefault(refOf(report, true), "baseline")
-	headRef := refOrDefault(refOf(report, false), "current")
+	baseRef, headRef := refs(report)
 
 	if report == nil || !report.HasChanges() {
 		return fmt.Sprintf("No structural change between %s and %s.", baseRef, headRef)
@@ -22,13 +21,29 @@ func Narrate(report *model.DiffReport) string {
 	groups := classifyDiff(report)
 
 	sentences := []string{
-		fmt.Sprintf("Between %s and %s, %s.", baseRef, headRef, dominantMove(groups)),
+		fmt.Sprintf("Between %s and %s, %s.", baseRef, headRef, groups.dominantMove()),
 	}
-	sentences = appendNodeSentences(sentences, groups)
-	sentences = appendEdgeSentence(sentences, groups)
-	sentences = appendValidationOrSeverity(sentences, report, groups.validations)
+	sentences = append(sentences, groups.nodeSentences()...)
+	sentences = append(sentences, groups.edgeSentences()...)
+	sentences = append(sentences, groups.closingSentences(report.MaxSeverity)...)
 
 	return strings.Join(sentences, " ")
+}
+
+// refs returns the report's base and compare refs, falling back to
+// "baseline" and "current" when the report or a ref is missing.
+func refs(report *model.DiffReport) (base, head string) {
+	base, head = "baseline", "current"
+	if report == nil {
+		return base, head
+	}
+	if report.BaseRef != "" {
+		base = report.BaseRef
+	}
+	if report.CompareRef != "" {
+		head = report.CompareRef
+	}
+	return base, head
 }
 
 // diffGroups buckets a DiffReport's entries by category and change kind so the
@@ -55,77 +70,67 @@ func classifyDiff(report *model.DiffReport) diffGroups {
 	}
 }
 
-func appendNodeSentences(sentences []string, g diffGroups) []string {
+func (g diffGroups) nodeSentences() []string {
+	var sentences []string
 	if len(g.addedNodes) > 0 {
-		sentences = append(sentences, capitalize(formatNodeGroup("added", g.addedNodes))+".")
+		sentences = append(sentences, clause("added "+nodeChanges(g.addedNodes).summary()).sentence())
 	}
 	if len(g.removedNodes) > 0 {
-		sentences = append(sentences, capitalize(formatNodeGroup("removed", g.removedNodes))+".")
+		sentences = append(sentences, clause("removed "+nodeChanges(g.removedNodes).summary()).sentence())
 	}
 	return sentences
 }
 
-func appendEdgeSentence(sentences []string, g diffGroups) []string {
+func (g diffGroups) edgeSentences() []string {
 	if len(g.addedEdges) == 0 && len(g.removedEdges) == 0 {
-		return sentences
+		return nil
 	}
-	return append(sentences, capitalize(formatEdgeChange(len(g.addedEdges), len(g.removedEdges)))+".")
+	return []string{g.edgeChange().sentence()}
 }
 
-func appendValidationOrSeverity(sentences []string, report *model.DiffReport, validations []model.DiffEntry) []string {
-	if len(validations) > 0 {
-		details := make([]string, 0, len(validations))
-		for _, v := range validations {
+// closingSentences reports validation findings, or else a high overall
+// severity, or else nothing.
+func (g diffGroups) closingSentences(severity model.DiffSeverity) []string {
+	if len(g.validations) > 0 {
+		details := make([]string, 0, len(g.validations))
+		for _, v := range g.validations {
 			details = append(details, v.Detail)
 		}
-		return append(sentences, "Validation: "+strings.Join(details, "; ")+".")
+		return []string{"Validation: " + strings.Join(details, "; ") + "."}
 	}
-	if report.MaxSeverity == model.SeverityHigh {
-		return append(sentences, "Overall severity: high.")
+	if severity == model.SeverityHigh {
+		return []string{"Overall severity: high."}
 	}
-	return sentences
+	return nil
 }
 
-func refOf(report *model.DiffReport, base bool) string {
-	if report == nil {
-		return ""
-	}
-	if base {
-		return report.BaseRef
-	}
-	return report.CompareRef
-}
-
-func refOrDefault(ref, def string) string {
-	if ref == "" {
-		return def
-	}
-	return ref
+func (g diffGroups) edgeCount() int {
+	return len(g.addedEdges) + len(g.removedEdges)
 }
 
 // dominantMove picks the highest-impact phrase to lead the paragraph with.
 // Validation issues outrank node changes, which outrank edge changes.
-func dominantMove(g diffGroups) string {
+func (g diffGroups) dominantMove() string {
 	totalNodes := len(g.addedNodes) + len(g.removedNodes)
-	totalEdges := len(g.addedEdges) + len(g.removedEdges)
+	totalEdges := g.edgeCount()
 
 	switch {
 	case totalNodes > 0:
-		return strings.Join(nodeMoveParts(g, totalEdges), ", ")
+		return strings.Join(g.nodeMoveParts(), ", ")
 	case totalEdges > 0:
-		return fmt.Sprintf("%d dependency %s changed", totalEdges, pluralize("edge", totalEdges))
+		return fmt.Sprintf("%d dependency %s changed", totalEdges, edgeNoun.forCount(totalEdges))
 	case len(g.modified) > 0:
-		return fmt.Sprintf("%d %s modified in place", len(g.modified), pluralize("component", len(g.modified)))
+		return fmt.Sprintf("%d %s modified in place", len(g.modified), componentNoun.forCount(len(g.modified)))
 	}
 	return "structural changes detected"
 }
 
 // nodeMoveParts builds the comma-joined fragments for the leading sentence
 // when nodes are the dominant change.
-func nodeMoveParts(g diffGroups, totalEdges int) []string {
+func (g diffGroups) nodeMoveParts() []string {
 	parts := make([]string, 0, 4)
 	if len(g.addedNodes) > 0 {
-		parts = append(parts, fmt.Sprintf("%d %s added", len(g.addedNodes), pluralize("component", len(g.addedNodes))))
+		parts = append(parts, fmt.Sprintf("%d %s added", len(g.addedNodes), componentNoun.forCount(len(g.addedNodes))))
 	}
 	if len(g.removedNodes) > 0 {
 		parts = append(parts, fmt.Sprintf("%d removed", len(g.removedNodes)))
@@ -133,20 +138,33 @@ func nodeMoveParts(g diffGroups, totalEdges int) []string {
 	if len(g.modified) > 0 {
 		parts = append(parts, fmt.Sprintf("%d modified", len(g.modified)))
 	}
-	if totalEdges > 0 {
-		parts = append(parts, fmt.Sprintf("%d dependency %s changed", totalEdges, pluralize("edge", totalEdges)))
+	if totalEdges := g.edgeCount(); totalEdges > 0 {
+		parts = append(parts, fmt.Sprintf("%d dependency %s changed", totalEdges, edgeNoun.forCount(totalEdges)))
 	}
 	return parts
 }
 
-// formatNodeGroup builds a phrase like "added 2 packages (foo, bar) and 1 database (postgres)".
-func formatNodeGroup(verb string, entries []model.DiffEntry) string {
-	if len(entries) == 0 {
-		return ""
+func (g diffGroups) edgeChange() clause {
+	added, removed := len(g.addedEdges), len(g.removedEdges)
+	switch {
+	case added > 0 && removed > 0:
+		return clause(fmt.Sprintf("dependency edges shifted: %d added and %d removed", added, removed))
+	case added > 0:
+		return clause(fmt.Sprintf("added %d new dependency %s", added, edgeNoun.forCount(added)))
+	case removed > 0:
+		return clause(fmt.Sprintf("removed %d dependency %s", removed, edgeNoun.forCount(removed)))
 	}
-	byType := map[string][]string{}
+	return ""
+}
+
+// nodeChanges are the diff entries for nodes added, or for nodes removed.
+type nodeChanges []model.DiffEntry
+
+// summary builds a phrase like "2 packages (foo, bar) and 1 database (postgres)".
+func (nc nodeChanges) summary() string {
+	byType := map[string]nameList{}
 	var typeOrder []string
-	for _, e := range entries {
+	for _, e := range nc {
 		typ, name := nodeTypeAndName(e.Subject)
 		if _, ok := byType[typ]; !ok {
 			typeOrder = append(typeOrder, typ)
@@ -155,26 +173,14 @@ func formatNodeGroup(verb string, entries []model.DiffEntry) string {
 	}
 	sort.Strings(typeOrder)
 
-	phrases := make([]string, 0, len(typeOrder))
+	phrases := make(phraseList, 0, len(typeOrder))
 	for _, typ := range typeOrder {
 		names := byType[typ]
 		sort.Strings(names)
-		label := pluralizeType(typ, len(names))
-		phrases = append(phrases, fmt.Sprintf("%d %s (%s)", len(names), label, joinTrimmed(names, 3)))
+		label := typeNoun(typ).forCount(len(names))
+		phrases = append(phrases, fmt.Sprintf("%d %s (%s)", len(names), label, names.trimmed()))
 	}
-	return verb + " " + joinPhrases(phrases)
-}
-
-func formatEdgeChange(added, removed int) string {
-	switch {
-	case added > 0 && removed > 0:
-		return fmt.Sprintf("dependency edges shifted: %d added and %d removed", added, removed)
-	case added > 0:
-		return fmt.Sprintf("added %d new dependency %s", added, pluralize("edge", added))
-	case removed > 0:
-		return fmt.Sprintf("removed %d dependency %s", removed, pluralize("edge", removed))
-	}
-	return ""
+	return phrases.join()
 }
 
 // nodeTypeAndName splits a node ID like "pkg:internal/foo" into ("pkg", "internal/foo").
@@ -196,14 +202,25 @@ func filterCategory(entries []model.DiffEntry, category string) []model.DiffEntr
 	return out
 }
 
-func joinTrimmed(items []string, max int) string {
-	if len(items) <= max {
-		return strings.Join(items, ", ")
+// maxNamesListed caps how many names a node phrase spells out.
+const maxNamesListed = 3
+
+// nameList is the sorted names of one node type within a node phrase.
+type nameList []string
+
+// trimmed joins the first maxNamesListed names and counts the rest.
+func (names nameList) trimmed() string {
+	if len(names) <= maxNamesListed {
+		return strings.Join(names, ", ")
 	}
-	return strings.Join(items[:max], ", ") + fmt.Sprintf(", and %d more", len(items)-max)
+	return strings.Join(names[:maxNamesListed], ", ") + fmt.Sprintf(", and %d more", len(names)-maxNamesListed)
 }
 
-func joinPhrases(phrases []string) string {
+// phraseList is the per-type phrases of one node sentence.
+type phraseList []string
+
+// join joins the phrases as an English list: "a", "a and b", "a, b, and c".
+func (phrases phraseList) join() string {
 	switch len(phrases) {
 	case 0:
 		return ""
@@ -215,16 +232,25 @@ func joinPhrases(phrases []string) string {
 	return strings.Join(phrases[:len(phrases)-1], ", ") + ", and " + phrases[len(phrases)-1]
 }
 
-func pluralize(word string, n int) string {
+// noun is a display noun as {singular, plural}.
+type noun [2]string
+
+// forCount returns the singular for exactly one, the plural otherwise.
+func (nn noun) forCount(n int) string {
 	if n == 1 {
-		return word
+		return nn[0]
 	}
-	return word + "s"
+	return nn[1]
 }
 
-// typeNouns maps a node-ID prefix to its (singular, plural) display nouns.
-// Unknown prefixes fall back to ("node", "nodes").
-var typeNouns = map[string][2]string{
+var (
+	edgeNoun      = noun{"edge", "edges"}
+	componentNoun = noun{"component", "components"}
+)
+
+// typeNouns maps a node-ID prefix to its display noun.
+// Unknown prefixes fall back to {"node", "nodes"}.
+var typeNouns = map[string]noun{
 	"pkg":          {"package", "packages"},
 	"svc":          {"service", "services"},
 	"service":      {"service", "services"},
@@ -240,21 +266,21 @@ var typeNouns = map[string][2]string{
 	"note":         {"note", "notes"},
 }
 
-// pluralizeType maps ID prefixes to friendly nouns for narrative output.
-func pluralizeType(prefix string, n int) string {
-	pair, ok := typeNouns[prefix]
-	if !ok {
-		pair = [2]string{"node", "nodes"}
+// typeNoun maps an ID prefix to a friendly noun for narrative output.
+func typeNoun(prefix string) noun {
+	if nn, ok := typeNouns[prefix]; ok {
+		return nn
 	}
-	if n == 1 {
-		return pair[0]
-	}
-	return pair[1]
+	return noun{"node", "nodes"}
 }
 
-func capitalize(s string) string {
-	if s == "" {
-		return s
+// clause is a lowercase phrase that becomes a sentence of the narrative.
+type clause string
+
+// sentence capitalizes the clause and ends it with a full stop.
+func (c clause) sentence() string {
+	if c == "" {
+		return "."
 	}
-	return strings.ToUpper(s[:1]) + s[1:]
+	return strings.ToUpper(string(c[:1])) + string(c[1:]) + "."
 }

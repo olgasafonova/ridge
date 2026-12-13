@@ -76,42 +76,45 @@ type blastRadiusState struct {
 	direct     int
 }
 
-// expand visits one dependent of curID at the given parent depth, recording
-// it and returning the new queue entries.
+// qItem is a node in the BFS queue and its depth from the target.
 type qItem struct {
 	id    string
 	depth int
 }
 
-func (s *blastRadiusState) expand(curID string, parentDepth int) []qItem {
+// expand visits the unvisited dependents of cur, recording each one and
+// returning them as new queue entries.
+func (s *blastRadiusState) expand(cur qItem) []qItem {
 	var enqueued []qItem
-	for _, src := range s.reverse[curID] {
+	for _, src := range s.reverse[cur.id] {
 		if s.visited[src] {
 			continue
 		}
 		s.visited[src] = true
-		s.parent[src] = curID
-		depth := parentDepth + 1
-		if depth == 1 {
+		s.parent[src] = cur.id
+		item := qItem{src, cur.depth + 1}
+		if item.depth == 1 {
 			s.direct++
 		}
-		s.dependents = append(s.dependents, BlastRadiusEntry{
-			NodeID:   src,
-			NodeName: nodeDisplayName(s.g, src),
-			Depth:    depth,
-			PathBack: tracePathBack(src, s.parent, s.targetID),
-		})
-		enqueued = append(enqueued, qItem{src, depth})
+		s.dependents = append(s.dependents, s.entry(item))
+		enqueued = append(enqueued, item)
 	}
 	return enqueued
 }
 
-// nodeDisplayName returns the node's Name if non-empty, otherwise its ID.
-func nodeDisplayName(g *model.ArchGraph, id string) string {
-	if n := g.GetNode(id); n != nil && n.Name != "" {
-		return n.Name
+// entry describes a visited dependent: its display name (Name if non-empty,
+// otherwise its ID), depth, and path back to the target.
+func (s *blastRadiusState) entry(item qItem) BlastRadiusEntry {
+	name := item.id
+	if n := s.g.GetNode(item.id); n != nil && n.Name != "" {
+		name = n.Name
 	}
-	return id
+	return BlastRadiusEntry{
+		NodeID:   item.id,
+		NodeName: name,
+		Depth:    item.depth,
+		PathBack: s.pathBack(item.id),
+	}
 }
 
 // ComputeBlastRadius walks resolved edges in reverse from target, returning
@@ -143,7 +146,7 @@ func ComputeBlastRadius(g *model.ArchGraph, targetID string, maxDepth int) Blast
 			}
 			continue
 		}
-		queue = append(queue, state.expand(cur.id, cur.depth)...)
+		queue = append(queue, state.expand(cur)...)
 	}
 
 	return BlastRadiusResult{
@@ -155,15 +158,15 @@ func ComputeBlastRadius(g *model.ArchGraph, targetID string, maxDepth int) Blast
 	}
 }
 
-// tracePathBack walks the parent map from start to target, returning the
+// pathBack walks the parent map from start to the target, returning the
 // chain of node IDs (start ... target). Returns just [start] if no chain
 // is recorded; caller should not happen because BFS records every visited
 // non-target node's parent before enqueueing it.
-func tracePathBack(start string, parent map[string]string, target string) []string {
+func (s *blastRadiusState) pathBack(start string) []string {
 	chain := []string{start}
 	cur := start
-	for cur != target {
-		next, ok := parent[cur]
+	for cur != s.targetID {
+		next, ok := s.parent[cur]
 		if !ok {
 			break
 		}

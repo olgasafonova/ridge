@@ -187,20 +187,9 @@ func (g *ArchGraph) Edges() []*Edge {
 func (g *ArchGraph) EdgesFrom(nodeID string) []*Edge {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	return filterEdges(g.edges, func(e *Edge) bool { return e.Source == nodeID })
-}
-
-// EdgesTo returns edges targeting a specific node.
-func (g *ArchGraph) EdgesTo(nodeID string) []*Edge {
-	g.mu.RLock()
-	defer g.mu.RUnlock()
-	return filterEdges(g.edges, func(e *Edge) bool { return e.Target == nodeID })
-}
-
-func filterEdges(edges []*Edge, keep func(*Edge) bool) []*Edge {
 	var result []*Edge
-	for _, e := range edges {
-		if keep(e) {
+	for _, e := range g.edges {
+		if e.Source == nodeID {
 			result = append(result, e)
 		}
 	}
@@ -359,22 +348,28 @@ func (g *ArchGraph) Summary() string {
 	fmt.Fprintf(&sb, "Topology: %s\n", g.Topology)
 	fmt.Fprintf(&sb, "Root: %s\n", filepath.Base(g.RootPath))
 
-	writeCountSection(&sb, "Nodes", typeCounts)
-	writeCountSection(&sb, "Edges", edgeTypeCounts)
+	countSection[NodeType]{label: "Nodes", counts: typeCounts}.writeTo(&sb)
+	countSection[EdgeType]{label: "Edges", counts: edgeTypeCounts}.writeTo(&sb)
 	return sb.String()
 }
 
-// writeCountSection appends a sorted "label: N type, M type, ..." line if counts is non-empty.
-func writeCountSection[K ~string](sb *strings.Builder, label string, counts map[K]int) {
-	if len(counts) == 0 {
+// countSection is one "label: N type, M type, ..." line of Summary.
+type countSection[K ~string] struct {
+	label  string
+	counts map[K]int
+}
+
+// writeTo appends the line, its parts sorted, to sb if counts is non-empty.
+func (cs countSection[K]) writeTo(sb *strings.Builder) {
+	if len(cs.counts) == 0 {
 		return
 	}
-	parts := make([]string, 0, len(counts))
-	for t, c := range counts {
+	parts := make([]string, 0, len(cs.counts))
+	for t, c := range cs.counts {
 		parts = append(parts, fmt.Sprintf("%d %s", c, string(t)))
 	}
 	sort.Strings(parts)
-	sb.WriteString(label)
+	sb.WriteString(cs.label)
 	sb.WriteString(": ")
 	sb.WriteString(strings.Join(parts, ", "))
 	sb.WriteString("\n")

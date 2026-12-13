@@ -8,8 +8,13 @@ import (
 	"strings"
 )
 
+// pathSet is a list of absolute paths checked together: a path and its
+// symlink-resolved form on one side, the directories it must or must not sit
+// under on the other.
+type pathSet []string
+
 // sensitiveRoots are directories that should never be scanned.
-var sensitiveRoots = []string{
+var sensitiveRoots = pathSet{
 	"/etc",
 	"/proc",
 	"/sys",
@@ -77,83 +82,99 @@ func ValidateScanPath(path string) error {
 	if err != nil {
 		return fmt.Errorf("resolving path: %w", err)
 	}
+	target := scanTarget{abs: absPath}
 
-	pathsToCheck := bothPaths(absPath)
-
-	if hit := matchSensitiveRoot(pathsToCheck); hit != "" {
-		return fmt.Errorf("scanning %s is not allowed", hit)
-	}
-	if hit := matchSensitiveDotDir(pathsToCheck); hit != "" {
+	if hit := target.deniedRoot(); hit != "" {
 		return fmt.Errorf("scanning %s is not allowed", hit)
 	}
 
-	if err := requireDir(absPath); err != nil {
+	if err := target.requireDir(); err != nil {
 		return err
 	}
 
-	return checkAllowlist(absPath)
+	return target.checkAllowlist(AllowedDirs())
 }
 
-// requireDir verifies that absPath exists and is a directory.
-func requireDir(absPath string) error {
-	info, err := os.Stat(absPath)
+// scanTarget is the absolute form of a path given to ValidateScanPath.
+type scanTarget struct {
+	abs string
+}
+
+// requireDir verifies that the target exists and is a directory.
+func (st scanTarget) requireDir() error {
+	info, err := os.Stat(st.abs)
 	if err != nil {
 		return fmt.Errorf("path does not exist: %w", err)
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("path is not a directory: %s", absPath)
+		return fmt.Errorf("path is not a directory: %s", st.abs)
 	}
 	return nil
 }
 
-// checkAllowlist enforces the RIDGE_ALLOWED_DIRS allowlist when configured.
-// The scan path's symlinks are resolved before the containment check so a
-// symlink at or under an allowed dir that points outside it is refused, and so
-// t.TempDir()-style paths (/var -> /private/var on macOS) match consistently
-// against the already-resolved allowlist entries.
-func checkAllowlist(absPath string) error {
-	dirs, ok := AllowedDirs()
-	if !ok {
+// checkAllowlist enforces the RIDGE_ALLOWED_DIRS allowlist when configured is
+// true. The scan path's symlinks are resolved before the containment check so
+// a symlink at or under an allowed dir that points outside it is refused, and
+// so t.TempDir()-style paths (/var -> /private/var on macOS) match
+// consistently against the already-resolved allowlist entries.
+func (st scanTarget) checkAllowlist(dirs pathSet, configured bool) error {
+	if !configured {
 		return nil
 	}
-	resolvedScan := absPath
-	if r, rerr := filepath.EvalSymlinks(absPath); rerr == nil {
+	resolvedScan := st.abs
+	if r, rerr := filepath.EvalSymlinks(st.abs); rerr == nil {
 		resolvedScan = r
 	}
-	if !anyContains(dirs, resolvedScan) {
-		return fmt.Errorf("scanning %s is not allowed: path is outside the %s allowlist", absPath, AllowedDirsEnv)
+	if (pathSet{resolvedScan}).firstHolder(dirs) == "" {
+		return fmt.Errorf("scanning %s is not allowed: path is outside the %s allowlist", st.abs, AllowedDirsEnv)
 	}
 	return nil
 }
 
-// anyContains reports whether resolvedPath equals or sits under any of dirs.
-func anyContains(dirs []string, resolvedPath string) bool {
-	for _, d := range dirs {
-		if pathIsAtOrUnder(resolvedPath, d) {
-			return true
-		}
-	}
-	return false
-}
-
-// bothPaths returns absPath plus its symlink-resolved form so sensitivity
-// checks see what the kernel will actually open. EvalSymlinks failure is
-// non-fatal here because non-existent paths fail more clearly at the later
-// os.Stat check.
-func bothPaths(absPath string) []string {
-	resolved, err := filepath.EvalSymlinks(absPath)
+// checked returns the absolute path plus its symlink-resolved form so
+// sensitivity checks see what the kernel will actually open. EvalSymlinks
+// failure is non-fatal here because non-existent paths fail more clearly at
+// the later os.Stat check.
+func (st scanTarget) checked() pathSet {
+	resolved, err := filepath.EvalSymlinks(st.abs)
 	if err != nil {
-		return []string{absPath}
+		return pathSet{st.abs}
 	}
-	return []string{absPath, resolved}
+	return pathSet{st.abs, resolved}
 }
 
-// matchSensitiveRoot returns the first sensitiveRoots entry that any of paths
-// resides at or under, or "" if none.
-func matchSensitiveRoot(paths []string) string {
-	for _, p := range paths {
-		for _, root := range sensitiveRoots {
-			if pathIsAtOrUnder(p, root) {
+// deniedRoot returns the first sensitive root, then the first $HOME dotdir,
+// that the target sits at or under, or "" if none.
+func (st scanTarget) deniedRoot() string {
+	paths := st.checked()
+	if hit := paths.firstHolder(sensitiveRoots); hit != "" {
+		return hit
+	}
+	return paths.firstHolder(sensitiveDotDirPaths())
+}
+
+// sensitiveDotDirPaths returns sensitiveDotDirs joined to $HOME, or nothing
+// when there is no $HOME.
+func sensitiveDotDirPaths() pathSet {
+	home, _ := os.UserHomeDir()
+	if home == "" {
+		return nil
+	}
+	dirs := make(pathSet, 0, len(sensitiveDotDirs))
+	for _, dotDir := range sensitiveDotDirs {
+		dirs = append(dirs, filepath.Join(home, dotDir))
+	}
+	return dirs
+}
+
+// firstHolder returns the first entry of roots that any path in ps equals or
+// sits inside, or "" if none. Paths are tried in order, and roots in order for
+// each path. The trailing separator defeats sibling-prefix tricks like
+// "/etc-evil".
+func (ps pathSet) firstHolder(roots pathSet) string {
+	for _, p := range ps {
+		for _, root := range roots {
+			if p == root || strings.HasPrefix(p, root+string(filepath.Separator)) {
 				return root
 			}
 		}
@@ -161,96 +182,88 @@ func matchSensitiveRoot(paths []string) string {
 	return ""
 }
 
-// matchSensitiveDotDir returns the absolute path of the first $HOME/<dotdir>
-// entry that any of paths resides at or under, or "" if none / no $HOME.
-func matchSensitiveDotDir(paths []string) string {
-	home, _ := os.UserHomeDir()
-	if home == "" {
-		return ""
-	}
-	for _, p := range paths {
-		for _, dotDir := range sensitiveDotDirs {
-			sensitive := filepath.Join(home, dotDir)
-			if pathIsAtOrUnder(p, sensitive) {
-				return sensitive
-			}
-		}
-	}
-	return ""
+// OutputPath is a file to be written and the directory it must stay within.
+type OutputPath struct {
+	File    string
+	BaseDir string
 }
 
-// pathIsAtOrUnder reports whether p equals root or sits inside it (with a
-// trailing separator to defeat sibling-prefix tricks like "/etc-evil").
-func pathIsAtOrUnder(p, root string) bool {
-	return p == root || strings.HasPrefix(p, root+string(filepath.Separator))
-}
-
-// ValidateOutputPath checks that a file path resolves to within baseDir.
+// Validate checks that File resolves to within BaseDir.
 // Unlike ValidateScanPath, the file does not need to exist yet (it may be
 // created). The check uses filepath.Rel containment instead of HasPrefix
 // (which is bypassable by sibling-prefix tricks like
-// /tmp/baseEvil vs /tmp/base) and resolves symlinks on baseDir AND on
-// the deepest existing ancestor of filePath, so a symlink under baseDir
+// /tmp/baseEvil vs /tmp/base) and resolves symlinks on BaseDir AND on
+// the deepest existing ancestor of File, so a symlink under BaseDir
 // can't redirect the write outside it.
 //
-// Returns an error if the path escapes baseDir, targets a sensitive root,
+// Returns an error if the path escapes BaseDir, targets a sensitive root,
 // or fails resolution.
-func ValidateOutputPath(filePath, baseDir string) error {
-	if filePath == "" {
+func (op OutputPath) Validate() error {
+	if op.File == "" {
 		return fmt.Errorf("file path is required")
 	}
 
-	absBase, err := filepath.Abs(baseDir)
+	resolved, err := op.resolve()
 	if err != nil {
-		return fmt.Errorf("resolving base directory: %w", err)
-	}
-	absBase = filepath.Clean(absBase)
-
-	absFile, err := filepath.Abs(filePath)
-	if err != nil {
-		return fmt.Errorf("resolving file path: %w", err)
-	}
-	absFile = filepath.Clean(absFile)
-
-	// Resolve symlinks on baseDir. baseDir is expected to exist; if it
-	// doesn't, EvalSymlinks fails and we surface the error rather than
-	// silently allowing.
-	resolvedBase, err := filepath.EvalSymlinks(absBase)
-	if err != nil {
-		return fmt.Errorf("resolving base directory symlinks: %w", err)
-	}
-
-	// Resolve symlinks on the deepest existing ancestor of filePath. The
-	// file itself may not exist yet (this is a write check), but any
-	// existing ancestor directory could be a symlink that redirects the
-	// write outside baseDir.
-	resolvedFile, err := evalDeepestAncestor(absFile)
-	if err != nil {
-		return fmt.Errorf("resolving file path symlinks: %w", err)
+		return err
 	}
 
 	// Lexical Rel containment on the resolved values. Catches both `..`
 	// escapes and sibling-prefix tricks that HasPrefix would have missed.
-	if err := containedIn(resolvedFile, resolvedBase); err != nil {
+	if err := resolved.containment(); err != nil {
 		return err
 	}
 
 	// Defense in depth: also reject writes to sensitive roots even if
-	// baseDir overlapped them.
-	if hit := matchSensitiveRoot([]string{resolvedFile}); hit != "" {
+	// BaseDir overlapped them.
+	if hit := (pathSet{resolved.File}).firstHolder(sensitiveRoots); hit != "" {
 		return fmt.Errorf("writing to %s is not allowed", hit)
 	}
 
 	return nil
 }
 
-// evalDeepestAncestor returns the path with the deepest existing ancestor
+// resolve returns op with both paths made absolute, cleaned and
+// symlink-resolved.
+func (op OutputPath) resolve() (OutputPath, error) {
+	absBase, err := filepath.Abs(op.BaseDir)
+	if err != nil {
+		return OutputPath{}, fmt.Errorf("resolving base directory: %w", err)
+	}
+	absBase = filepath.Clean(absBase)
+
+	absFile, err := filepath.Abs(op.File)
+	if err != nil {
+		return OutputPath{}, fmt.Errorf("resolving file path: %w", err)
+	}
+	absFile = filepath.Clean(absFile)
+
+	// Resolve symlinks on BaseDir. BaseDir is expected to exist; if it
+	// doesn't, EvalSymlinks fails and we surface the error rather than
+	// silently allowing.
+	resolvedBase, err := filepath.EvalSymlinks(absBase)
+	if err != nil {
+		return OutputPath{}, fmt.Errorf("resolving base directory symlinks: %w", err)
+	}
+
+	// Resolve symlinks on the deepest existing ancestor of File. The
+	// file itself may not exist yet (this is a write check), but any
+	// existing ancestor directory could be a symlink that redirects the
+	// write outside BaseDir.
+	resolvedFile, err := OutputPath{File: absFile}.evalDeepestAncestor()
+	if err != nil {
+		return OutputPath{}, fmt.Errorf("resolving file path symlinks: %w", err)
+	}
+	return OutputPath{File: resolvedFile, BaseDir: resolvedBase}, nil
+}
+
+// evalDeepestAncestor returns File with the deepest existing ancestor
 // directory's symlinks resolved. The basename (and any non-existent
-// intermediate components) is appended unchanged. This lets ValidateOutputPath
+// intermediate components) is appended unchanged. This lets Validate
 // accept paths to files that do not yet exist while still defeating
 // symlinked-ancestor tricks.
-func evalDeepestAncestor(p string) (string, error) {
-	cur := p
+func (op OutputPath) evalDeepestAncestor() (string, error) {
+	cur := op.File
 	suffix := ""
 	for {
 		if _, err := os.Lstat(cur); err == nil {
@@ -267,7 +280,7 @@ func evalDeepestAncestor(p string) (string, error) {
 		if parent == cur {
 			// Reached the filesystem root and nothing existed; treat the
 			// original path as already-canonical.
-			return p, nil
+			return op.File, nil
 		}
 		base := filepath.Base(cur)
 		if suffix == "" {
@@ -279,17 +292,18 @@ func evalDeepestAncestor(p string) (string, error) {
 	}
 }
 
-func containedIn(file, base string) error {
-	rel, err := filepath.Rel(base, file)
+// containment reports an error unless File sits strictly inside BaseDir.
+func (op OutputPath) containment() error {
+	rel, err := filepath.Rel(op.BaseDir, op.File)
 	if err != nil {
-		return fmt.Errorf("file path %s is outside allowed directory %s", file, base)
+		return fmt.Errorf("file path %s is outside allowed directory %s", op.File, op.BaseDir)
 	}
 	if rel == "." {
 		// `file == base` is not a valid output path.
-		return fmt.Errorf("file path equals base directory %s", base)
+		return fmt.Errorf("file path equals base directory %s", op.BaseDir)
 	}
 	if strings.HasPrefix(rel, "..") {
-		return fmt.Errorf("file path %s is outside allowed directory %s", file, base)
+		return fmt.Errorf("file path %s is outside allowed directory %s", op.File, op.BaseDir)
 	}
 	return nil
 }

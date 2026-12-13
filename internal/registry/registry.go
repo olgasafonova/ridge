@@ -31,16 +31,20 @@ const (
 // the path-traversal exploit chain in archRegistryAdd / archRegistryRemove.
 var aliasPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
-// ValidateAlias returns an error if alias is empty, too long, or contains
+// Alias is the name a repo is registered under. It becomes a file name in the
+// state directory, so it must pass Validate before it is stored.
+type Alias string
+
+// Validate returns an error if the alias is empty, too long, or contains
 // characters that could escape the state directory via filepath.Join.
-func ValidateAlias(alias string) error {
-	if alias == "" {
+func (a Alias) Validate() error {
+	if a == "" {
 		return fmt.Errorf("alias is required")
 	}
-	if len(alias) > MaxAliasLen {
+	if len(a) > MaxAliasLen {
 		return fmt.Errorf("alias too long (max %d chars)", MaxAliasLen)
 	}
-	if !aliasPattern.MatchString(alias) {
+	if !aliasPattern.MatchString(string(a)) {
 		return fmt.Errorf("alias contains forbidden characters (allowed: alphanumeric, _, -, .; must start with alphanumeric)")
 	}
 	return nil
@@ -48,18 +52,23 @@ func ValidateAlias(alias string) error {
 
 // Repo is a registered repository.
 type Repo struct {
-	Path      string    `json:"path"`
-	AddedAt   time.Time `json:"added_at"`
-	LastScan  time.Time `json:"last_scan,omitzero"`
-	NodeCount int       `json:"node_count,omitempty"`
-	EdgeCount int       `json:"edge_count,omitempty"`
-	Topology  string    `json:"topology,omitempty"`
+	Path     string    `json:"path"`
+	AddedAt  time.Time `json:"added_at"`
+	LastScan time.Time `json:"last_scan,omitzero"`
+	ScanInfo
+}
+
+// ScanInfo is what the last successful scan of a repo found.
+type ScanInfo struct {
+	NodeCount int    `json:"node_count,omitempty"`
+	EdgeCount int    `json:"edge_count,omitempty"`
+	Topology  string `json:"topology,omitempty"`
 }
 
 // Registry holds the persistent set of registered repos.
 type Registry struct {
-	Version string          `json:"version"`
-	Repos   map[string]Repo `json:"repos"`
+	Version string         `json:"version"`
+	Repos   map[Alias]Repo `json:"repos"`
 
 	dir string // resolved state directory (not serialized)
 }
@@ -77,7 +86,7 @@ func Load() (*Registry, error) {
 	}
 	reg.dir = dir
 	if reg.Repos == nil {
-		reg.Repos = make(map[string]Repo)
+		reg.Repos = make(map[Alias]Repo)
 	}
 	dropInvalidAliases(reg.Repos)
 	return reg, nil
@@ -94,7 +103,7 @@ func loadRegistryFile(dir string) (*Registry, error) {
 	if os.IsNotExist(err) {
 		return &Registry{
 			Version: "1",
-			Repos:   make(map[string]Repo),
+			Repos:   make(map[Alias]Repo),
 			dir:     dir,
 		}, nil
 	}
@@ -105,9 +114,9 @@ func loadRegistryFile(dir string) (*Registry, error) {
 // validation. Defense in depth against a registry file written before alias
 // tightening (or tampered externally): such entries cannot trick StatePath
 // into writing outside the state dir.
-func dropInvalidAliases(repos map[string]Repo) {
+func dropInvalidAliases(repos map[Alias]Repo) {
 	for alias := range repos {
-		if err := ValidateAlias(alias); err != nil {
+		if err := alias.Validate(); err != nil {
 			delete(repos, alias)
 		}
 	}
@@ -120,9 +129,9 @@ func (r *Registry) Save() error {
 }
 
 // Add registers a repo under the given alias. Returns an error if the alias is
-// taken or fails ValidateAlias.
-func (r *Registry) Add(alias, path string) error {
-	if err := ValidateAlias(alias); err != nil {
+// taken or fails Alias.Validate.
+func (r *Registry) Add(alias Alias, path string) error {
+	if err := alias.Validate(); err != nil {
 		return err
 	}
 	if existing, ok := r.Repos[alias]; ok {
@@ -136,7 +145,7 @@ func (r *Registry) Add(alias, path string) error {
 }
 
 // Remove deletes a repo by alias and its state file. Returns an error if not found.
-func (r *Registry) Remove(alias string) error {
+func (r *Registry) Remove(alias Alias) error {
 	if _, ok := r.Repos[alias]; !ok {
 		return fmt.Errorf("alias %q not found in registry", alias)
 	}
@@ -149,7 +158,7 @@ func (r *Registry) Remove(alias string) error {
 }
 
 // Get returns the repo for the given alias, or an error if not found.
-func (r *Registry) Get(alias string) (Repo, error) {
+func (r *Registry) Get(alias Alias) (Repo, error) {
 	repo, ok := r.Repos[alias]
 	if !ok {
 		return Repo{}, fmt.Errorf("alias %q not found in registry", alias)
@@ -175,26 +184,24 @@ func (r *Registry) List() []RepoEntry {
 }
 
 // UpdateScanInfo updates metadata for a repo after a successful scan.
-func (r *Registry) UpdateScanInfo(alias string, nodeCount, edgeCount int, topology string) {
+func (r *Registry) UpdateScanInfo(alias Alias, info ScanInfo) {
 	repo, ok := r.Repos[alias]
 	if !ok {
 		return
 	}
 	repo.LastScan = time.Now().UTC()
-	repo.NodeCount = nodeCount
-	repo.EdgeCount = edgeCount
-	repo.Topology = topology
+	repo.ScanInfo = info
 	r.Repos[alias] = repo
 }
 
 // StatePath returns the path for a repo's incremental scan state file.
-func (r *Registry) StatePath(alias string) string {
-	return filepath.Join(r.dir, stateSubdir, alias+".json")
+func (r *Registry) StatePath(alias Alias) string {
+	return filepath.Join(r.dir, stateSubdir, string(alias)+".json")
 }
 
 // RepoEntry is a repo with its alias and staleness flag, used for listing.
 type RepoEntry struct {
-	Alias string `json:"alias"`
+	Alias Alias `json:"alias"`
 	Repo
 	Stale bool `json:"stale,omitempty"`
 }
