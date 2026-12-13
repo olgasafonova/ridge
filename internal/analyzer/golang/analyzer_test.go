@@ -3,6 +3,7 @@ package golang
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/olgasafonova/ridge/internal/model"
@@ -17,89 +18,64 @@ func writeGoFile(t *testing.T, dir, name, content string) string {
 	return path
 }
 
+// goSource is a file to analyze: its name and contents.
+type goSource struct {
+	name, src string
+}
+
+// analyzeGo writes the source to a temporary directory and analyzes it,
+// failing the test if the analyzer returns an error.
+func analyzeGo(t *testing.T, file goSource) ([]*model.Node, []*model.Edge) {
+	t.Helper()
+	nodes, edges, err := New().Analyze(writeGoFile(t, t.TempDir(), file.name, file.src))
+	if err != nil {
+		t.Fatalf("Analyze failed: %v", err)
+	}
+	return nodes, edges
+}
+
+func nodeOfType(typ model.NodeType) func(*model.Node) bool {
+	return func(n *model.Node) bool { return n.Type == typ }
+}
+
 func TestAnalyze_BasicPackage(t *testing.T) {
-	dir := t.TempDir()
-	path := writeGoFile(t, dir, "main.go", `package main
+	nodes, edges := analyzeGo(t, goSource{"main.go", `package main
 
 import "fmt"
 
 func main() {
 	fmt.Println("hello")
 }
-`)
+`})
 
-	a := New()
-	nodes, edges, err := a.Analyze(path)
-	if err != nil {
-		t.Fatalf("Analyze failed: %v", err)
-	}
-
-	// Should find at least the package node
-	if len(nodes) == 0 {
-		t.Fatal("expected at least 1 node")
-	}
-
-	foundPkg := false
-	for _, n := range nodes {
-		if n.Type == model.NodePackage && n.Name == "main" {
-			foundPkg = true
-		}
-	}
-	if !foundPkg {
+	isMain := func(n *model.Node) bool { return n.Type == model.NodePackage && n.Name == "main" }
+	if !slices.ContainsFunc(nodes, isMain) {
 		t.Fatal("expected to find package node 'main'")
 	}
-
-	// Should have dependency edge for fmt
-	foundFmt := false
-	for _, e := range edges {
-		if e.Type == model.EdgeDependency && e.Label == "fmt" {
-			foundFmt = true
-		}
-	}
-	if !foundFmt {
+	fmtDep := func(e *model.Edge) bool { return e.Type == model.EdgeDependency && e.Label == "fmt" }
+	if !slices.ContainsFunc(edges, fmtDep) {
 		t.Fatal("expected dependency edge for fmt import")
 	}
 }
 
 func TestAnalyze_DetectsDatabase(t *testing.T) {
-	dir := t.TempDir()
-	path := writeGoFile(t, dir, "db.go", `package repo
+	nodes, edges := analyzeGo(t, goSource{"db.go", `package repo
 
 import "database/sql"
 
 var db *sql.DB
-`)
+`})
 
-	a := New()
-	nodes, edges, err := a.Analyze(path)
-	if err != nil {
-		t.Fatalf("Analyze failed: %v", err)
-	}
-
-	foundDB := false
-	for _, n := range nodes {
-		if n.Type == model.NodeDatabase {
-			foundDB = true
-		}
-	}
-	if !foundDB {
+	if !slices.ContainsFunc(nodes, nodeOfType(model.NodeDatabase)) {
 		t.Fatal("expected database node from database/sql import")
 	}
-
-	foundRW := false
-	for _, e := range edges {
-		if e.Type == model.EdgeReadWrite {
-			foundRW = true
-		}
-	}
-	if !foundRW {
+	if !slices.ContainsFunc(edges, func(e *model.Edge) bool { return e.Type == model.EdgeReadWrite }) {
 		t.Fatal("expected read_write edge to database")
 	}
 }
 
 func TestAnalyze_DetectsHTTPEndpoint(t *testing.T) {
-	dir := t.TempDir()
-	path := writeGoFile(t, dir, "server.go", `package main
+	nodes, _ := analyzeGo(t, goSource{"server.go", `package main
 
 import "net/http"
 
@@ -108,102 +84,53 @@ func main() {
 }
 
 func healthHandler(w http.ResponseWriter, r *http.Request) {}
-`)
+`})
 
-	a := New()
-	nodes, _, err := a.Analyze(path)
-	if err != nil {
-		t.Fatalf("Analyze failed: %v", err)
-	}
-
-	foundEndpoint := false
+	var routes []string
 	for _, n := range nodes {
 		if n.Type == model.NodeEndpoint {
-			foundEndpoint = true
-			if n.Properties["route"] != "/api/health" {
-				t.Fatalf("expected route /api/health, got %s", n.Properties["route"])
+			routes = append(routes, n.Properties["route"])
+		}
+	}
+	if !slices.Equal(routes, []string{"/api/health"}) {
+		t.Fatalf("expected one endpoint for /api/health, got %v", routes)
+	}
+}
+
+// Each infrastructure import produces a node of the matching type.
+func TestAnalyze_DetectsInfrastructure(t *testing.T) {
+	tests := []struct {
+		file goSource
+		want model.NodeType
+	}{
+		{goSource{"publisher.go", "package events\n\nimport \"github.com/streadway/amqp\"\n\nvar _ amqp.Channel\n"}, model.NodeQueue},
+		{goSource{"cache.go", "package store\n\nimport \"github.com/go-redis/redis/v8\"\n\nvar _ redis.Client\n"}, model.NodeCache},
+	}
+	for _, tc := range tests {
+		t.Run(tc.file.name, func(t *testing.T) {
+			nodes, _ := analyzeGo(t, tc.file)
+			if !slices.ContainsFunc(nodes, nodeOfType(tc.want)) {
+				t.Fatalf("expected %s node, got %v", tc.want, nodes)
 			}
-		}
-	}
-	if !foundEndpoint {
-		t.Fatal("expected endpoint node from HandleFunc")
-	}
-}
-
-func TestAnalyze_DetectsMessageQueue(t *testing.T) {
-	dir := t.TempDir()
-	path := writeGoFile(t, dir, "publisher.go", `package events
-
-import "github.com/streadway/amqp"
-
-var _ amqp.Channel
-`)
-
-	a := New()
-	nodes, _, err := a.Analyze(path)
-	if err != nil {
-		t.Fatalf("Analyze failed: %v", err)
-	}
-
-	foundQueue := false
-	for _, n := range nodes {
-		if n.Type == model.NodeQueue {
-			foundQueue = true
-		}
-	}
-	if !foundQueue {
-		t.Fatal("expected queue node from amqp import")
-	}
-}
-
-func TestAnalyze_DetectsCache(t *testing.T) {
-	dir := t.TempDir()
-	path := writeGoFile(t, dir, "cache.go", `package store
-
-import "github.com/go-redis/redis/v8"
-
-var _ redis.Client
-`)
-
-	a := New()
-	nodes, _, err := a.Analyze(path)
-	if err != nil {
-		t.Fatalf("Analyze failed: %v", err)
-	}
-
-	foundCache := false
-	for _, n := range nodes {
-		if n.Type == model.NodeCache {
-			foundCache = true
-		}
-	}
-	if !foundCache {
-		t.Fatal("expected cache node from redis import")
+		})
 	}
 }
 
 func TestAnalyze_InvalidFile(t *testing.T) {
-	dir := t.TempDir()
-	path := writeGoFile(t, dir, "bad.go", `not valid go`)
-
-	a := New()
-	_, _, err := a.Analyze(path)
-	if err == nil {
+	path := writeGoFile(t, t.TempDir(), "bad.go", `not valid go`)
+	if _, _, err := New().Analyze(path); err == nil {
 		t.Fatal("expected error for invalid Go file")
 	}
 }
 
 func TestExtensions(t *testing.T) {
-	a := New()
-	exts := a.Extensions()
-	if len(exts) != 1 || exts[0] != ".go" {
+	if exts := New().Extensions(); !slices.Equal(exts, []string{".go"}) {
 		t.Fatalf("expected [.go], got %v", exts)
 	}
 }
 
 func TestLanguage(t *testing.T) {
-	a := New()
-	if a.Language() != "go" {
-		t.Fatalf("expected 'go', got %s", a.Language())
+	if got := New().Language(); got != "go" {
+		t.Fatalf("expected 'go', got %s", got)
 	}
 }
