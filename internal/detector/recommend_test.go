@@ -19,6 +19,23 @@ func buildGraph(nodes []*model.Node, edges []*model.Edge) *model.ArchGraph {
 	return g
 }
 
+// recommend runs the full pipeline on g: validation, metrics and
+// explanation feed RecommendArchitecture.
+func recommend(g *model.ArchGraph) []Recommendation {
+	return RecommendArchitecture(g, ValidateGraph(g, nil), ComputeMetrics(g), ExplainArchitecture(g, nil))
+}
+
+// recFor returns the first recommendation of a category whose subject
+// includes the node, or nil.
+func recFor(recs []Recommendation, category, node string) *Recommendation {
+	for i := range recs {
+		if recs[i].Category == category && slices.Contains(recs[i].Subject, node) {
+			return &recs[i]
+		}
+	}
+	return nil
+}
+
 // buildUnstableCoreGraph returns a graph whose "core" node has fan-in 4 and
 // fan-out 10 → instability 10/14 ≈ 0.71, tripping stabilize_core (fan-in > 3 AND
 // instability > 0.7). Shared by the stabilize-core tests.
@@ -50,11 +67,7 @@ func TestRecommend_NoCycles_Clean(t *testing.T) {
 			{Source: "b", Target: "c", Type: model.EdgeDependency},
 		},
 	)
-	violations := ValidateGraph(g, nil)
-	metrics := ComputeMetrics(g)
-	explanation := ExplainArchitecture(g, nil)
-
-	recs := RecommendArchitecture(g, violations, metrics, explanation)
+	recs := recommend(g)
 	if len(recs) != 0 {
 		t.Errorf("expected 0 recommendations for clean graph, got %d: %+v", len(recs), recs)
 	}
@@ -73,25 +86,13 @@ func TestRecommend_CycleDetected(t *testing.T) {
 			{Source: "c", Target: "a", Type: model.EdgeDependency},
 		},
 	)
-	violations := ValidateGraph(g, nil)
-	metrics := ComputeMetrics(g)
-	explanation := ExplainArchitecture(g, nil)
-
-	recs := RecommendArchitecture(g, violations, metrics, explanation)
-	found := false
-	for _, r := range recs {
-		if r.Category == "break_cycle" {
-			found = true
-			if r.Priority != "high" {
-				t.Errorf("break_cycle should be high priority, got %s", r.Priority)
-			}
-			if len(r.Subject) != 3 {
-				t.Errorf("expected 3 nodes in cycle subject, got %d", len(r.Subject))
-			}
-		}
+	recs := recommend(g)
+	rec := findRec(recs, "break_cycle")
+	if rec == nil {
+		t.Fatalf("expected break_cycle recommendation, got %+v", recs)
 	}
-	if !found {
-		t.Errorf("expected break_cycle recommendation, got %+v", recs)
+	if rec.Priority != "high" || len(rec.Subject) != 3 {
+		t.Errorf("break_cycle: want high priority over 3 nodes, got %s over %v", rec.Priority, rec.Subject)
 	}
 }
 
@@ -153,7 +154,7 @@ func TestRecommend_EvidenceAndConfidence(t *testing.T) {
 			{Source: "c", Target: "a", Type: model.EdgeDependency},
 		},
 	)
-	recs := RecommendArchitecture(cyc, ValidateGraph(cyc, nil), ComputeMetrics(cyc), ExplainArchitecture(cyc, nil))
+	recs := recommend(cyc)
 
 	rec := findRec(recs, "break_cycle")
 	if rec == nil {
@@ -185,7 +186,7 @@ func TestRecommend_EvidenceAndConfidence(t *testing.T) {
 // readings with their real thresholds and grades confidence off the weaker margin.
 func TestRecommend_StabilizeCoreEvidence(t *testing.T) {
 	g := buildUnstableCoreGraph()
-	recs := RecommendArchitecture(g, ValidateGraph(g, nil), ComputeMetrics(g), ExplainArchitecture(g, nil))
+	recs := recommend(g)
 
 	rec := findRec(recs, "stabilize_core")
 	if rec == nil {
@@ -204,10 +205,10 @@ func TestRecommend_StabilizeCoreEvidence(t *testing.T) {
 	}
 }
 
-func TestRecommend_HighCoupling(t *testing.T) {
-	// Build a dense graph where most nodes have coupling ~3, and "hub" has 10.
-	// 11 nodes total, no zero-coupling leaves → avg ≈ 3.6, threshold ≈ 7.2.
-	// Hub at 10 exceeds that.
+// buildHubGraph returns a dense graph where most nodes have coupling ~3 and
+// "hub" has 10. 11 nodes total, no zero-coupling leaves → avg ≈ 3.6,
+// threshold ≈ 7.2. Hub at 10 exceeds that.
+func buildHubGraph() *model.ArchGraph {
 	nodes := []*model.Node{
 		{ID: "hub", Name: "hub", Type: model.NodePackage},
 	}
@@ -227,30 +228,19 @@ func TestRecommend_HighCoupling(t *testing.T) {
 		}
 	}
 
-	g := buildGraph(nodes, edges)
-	metrics := ComputeMetrics(g)
-	violations := ValidateGraph(g, nil)
-	explanation := ExplainArchitecture(g, nil)
+	return buildGraph(nodes, edges)
+}
 
-	recs := RecommendArchitecture(g, violations, metrics, explanation)
-	found := false
-	for _, r := range recs {
-		if r.Category == "reduce_coupling" {
-			for _, s := range r.Subject {
-				if s == "hub" {
-					found = true
-				}
-			}
-		}
-	}
-	if !found {
+func TestRecommend_HighCoupling(t *testing.T) {
+	recs := recommend(buildHubGraph())
+	if recFor(recs, "reduce_coupling", "hub") == nil {
 		t.Errorf("expected reduce_coupling for hub node, got %+v", recs)
 	}
 }
 
 func TestRecommend_UnstableCore(t *testing.T) {
 	g := buildUnstableCoreGraph()
-	recs := RecommendArchitecture(g, ValidateGraph(g, nil), ComputeMetrics(g), ExplainArchitecture(g, nil))
+	recs := recommend(g)
 
 	rec := findRec(recs, "stabilize_core")
 	if rec == nil {
@@ -271,18 +261,8 @@ func TestRecommend_EndpointToDatabase(t *testing.T) {
 			{Source: "ep", Target: "db", Type: model.EdgeDependency},
 		},
 	)
-	violations := ValidateGraph(g, nil)
-	metrics := ComputeMetrics(g)
-	explanation := ExplainArchitecture(g, nil)
-
-	recs := RecommendArchitecture(g, violations, metrics, explanation)
-	found := false
-	for _, r := range recs {
-		if r.Category == "add_layer" {
-			found = true
-		}
-	}
-	if !found {
+	recs := recommend(g)
+	if findRec(recs, "add_layer") == nil {
 		t.Errorf("expected add_layer recommendation, got %+v", recs)
 	}
 }
@@ -301,18 +281,8 @@ func TestRecommend_SharedDatabase(t *testing.T) {
 			{Source: "svc3", Target: "db", Type: model.EdgeReadWrite},
 		},
 	)
-	violations := ValidateGraph(g, nil)
-	metrics := ComputeMetrics(g)
-	explanation := ExplainArchitecture(g, nil)
-
-	recs := RecommendArchitecture(g, violations, metrics, explanation)
-	found := false
-	for _, r := range recs {
-		if r.Category == "split_database" {
-			found = true
-		}
-	}
-	if !found {
+	recs := recommend(g)
+	if findRec(recs, "split_database") == nil {
 		t.Errorf("expected split_database recommendation, got %+v", recs)
 	}
 }
@@ -330,18 +300,8 @@ func TestRecommend_MissingCache(t *testing.T) {
 	}
 
 	g := buildGraph(nodes, edges)
-	violations := ValidateGraph(g, nil)
-	metrics := ComputeMetrics(g)
-	explanation := ExplainArchitecture(g, nil)
-
-	recs := RecommendArchitecture(g, violations, metrics, explanation)
-	found := false
-	for _, r := range recs {
-		if r.Category == "add_caching" {
-			found = true
-		}
-	}
-	if !found {
+	recs := recommend(g)
+	if findRec(recs, "add_caching") == nil {
 		t.Errorf("expected add_caching recommendation, got %+v", recs)
 	}
 }
@@ -357,22 +317,8 @@ func TestRecommend_Orphan(t *testing.T) {
 			{Source: "a", Target: "b", Type: model.EdgeDependency},
 		},
 	)
-	violations := ValidateGraph(g, nil)
-	metrics := ComputeMetrics(g)
-	explanation := ExplainArchitecture(g, nil)
-
-	recs := RecommendArchitecture(g, violations, metrics, explanation)
-	found := false
-	for _, r := range recs {
-		if r.Category == "remove_orphan" {
-			for _, s := range r.Subject {
-				if s == "orphan" {
-					found = true
-				}
-			}
-		}
-	}
-	if !found {
+	recs := recommend(g)
+	if recFor(recs, "remove_orphan", "orphan") == nil {
 		t.Errorf("expected remove_orphan for orphan node, got %+v", recs)
 	}
 }
@@ -391,11 +337,7 @@ func TestRecommend_MultipleIssues(t *testing.T) {
 			{Source: "b", Target: "a", Type: model.EdgeDependency},
 		},
 	)
-	violations := ValidateGraph(g, nil)
-	metrics := ComputeMetrics(g)
-	explanation := ExplainArchitecture(g, nil)
-
-	recs := RecommendArchitecture(g, violations, metrics, explanation)
+	recs := recommend(g)
 	if len(recs) < 2 {
 		t.Fatalf("expected at least 2 recommendations, got %d: %+v", len(recs), recs)
 	}
@@ -412,13 +354,10 @@ func TestRecommend_MultipleIssues(t *testing.T) {
 	}
 }
 
-func TestRecommend_PriorityBoosting(t *testing.T) {
-	// Node "x" is in a cycle AND has high fan-in → multiple rules flag it.
-	// The orphan rule for "orphan" should get boosted if "orphan" appears in
-	// multiple rules. But here we test: node "x" is in a cycle (high already),
-	// and we add a medium-priority recommendation for "x" via split_module
-	// (fan-out > 8). The boosting should promote that to high because
-	// subjectCount["x"] > 1.
+// buildCompoundRiskGraph returns a graph where node "x" is in a cycle with
+// "y" (a high-priority finding already) and also depends on 9 other nodes,
+// which earns it a medium-priority split_module (fan-out > 8).
+func buildCompoundRiskGraph() *model.ArchGraph {
 	nodes := []*model.Node{
 		{ID: "x", Name: "x", Type: model.NodePackage},
 		{ID: "y", Name: "y", Type: model.NodePackage},
@@ -445,21 +384,19 @@ func TestRecommend_PriorityBoosting(t *testing.T) {
 		}
 	}
 
-	g := buildGraph(nodes, edges)
-	violations := ValidateGraph(g, nil)
-	metrics := ComputeMetrics(g)
-	explanation := ExplainArchitecture(g, nil)
+	return buildGraph(nodes, edges)
+}
 
-	recs := RecommendArchitecture(g, violations, metrics, explanation)
-
-	// Find the split_module recommendation for "x" and check it was boosted.
-	for _, r := range recs {
-		if r.Category == "split_module" && slices.Contains(r.Subject, "x") {
-			if r.Priority != "high" {
-				t.Errorf("split_module for x should be boosted to high (compound risk), got %s", r.Priority)
-			}
-			return
-		}
+// A node flagged by more than one rule has its lower-priority findings
+// boosted: split_module for "x" is promoted to high because x is also in a
+// cycle.
+func TestRecommend_PriorityBoosting(t *testing.T) {
+	recs := recommend(buildCompoundRiskGraph())
+	rec := recFor(recs, "split_module", "x")
+	if rec == nil {
+		t.Fatalf("expected split_module recommendation for x, got %+v", recs)
 	}
-	t.Errorf("expected split_module recommendation for x, got %+v", recs)
+	if rec.Priority != "high" {
+		t.Errorf("split_module for x should be boosted to high (compound risk), got %s", rec.Priority)
+	}
 }
