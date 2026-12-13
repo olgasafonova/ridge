@@ -91,10 +91,11 @@ func (a *Analyzer) AnalyzeRooted(scanRoot, path string) ([]*model.Node, []*model
 	defer tree.Close()
 	root := tree.RootNode()
 
-	modID := file.ModuleID()
+	rf := rustFile{src: source(src), modID: file.ModuleID(), file: file}
+	rf.framework = rf.src.detectFramework(root)
 
 	nodes := []*model.Node{{
-		ID:       modID,
+		ID:       rf.modID,
 		Name:     file.ModuleName(),
 		Type:     model.NodeModule,
 		Language: "rust",
@@ -102,31 +103,41 @@ func (a *Analyzer) AnalyzeRooted(scanRoot, path string) ([]*model.Node, []*model
 	}}
 	var edges []*model.Edge
 
-	importNodes, importEdges := extractImports(root, src, modID)
+	importNodes, importEdges := rf.extractImports(root)
 	nodes = append(nodes, importNodes...)
 	edges = append(edges, importEdges...)
 
-	rc := routeContext{
-		src:       src,
-		modID:     modID,
-		file:      file,
-		framework: detectFramework(root, src),
-	}
-
-	routeNodes, routeEdges := extractRoutes(root, rc)
+	routeNodes, routeEdges := rf.extractRoutes(root)
 	nodes = append(nodes, routeNodes...)
 	edges = append(edges, routeEdges...)
 
-	callNodes, callEdges := extractHTTPCalls(root, src, modID)
+	callNodes, callEdges := rf.extractHTTPCalls(root)
 	nodes = append(nodes, callNodes...)
 	edges = append(edges, callEdges...)
 
 	return nodes, edges, nil
 }
 
+// source is a parsed file's bytes; tree-sitter nodes index into it.
+type source []byte
+
+// text returns the source text a node spans.
+func (s source) text(n *sitter.Node) string {
+	return n.Content(s)
+}
+
+// rustFile is one parsed Rust file: its source, module ID, location, and the
+// HTTP framework its use-declarations name.
+type rustFile struct {
+	src       source
+	modID     string
+	file      common.SourceFile
+	framework string
+}
+
 // extractImports walks `use foo::bar::Baz;` declarations and emits dependency
 // edges plus any infra classification matches.
-func extractImports(root *sitter.Node, src []byte, modID string) ([]*model.Node, []*model.Edge) {
+func (f rustFile) extractImports(root *sitter.Node) ([]*model.Node, []*model.Edge) {
 	var nodes []*model.Node
 	var edges []*model.Edge
 	for i := 0; i < int(root.ChildCount()); i++ {
@@ -134,51 +145,51 @@ func extractImports(root *sitter.Node, src []byte, modID string) ([]*model.Node,
 		if child.Type() != "use_declaration" {
 			continue
 		}
-		importPath := extractUsePath(child, src)
+		importPath := f.src.usePath(child)
 		if importPath == "" {
 			continue
 		}
 		edges = append(edges, &model.Edge{
-			Source:     modID,
+			Source:     f.modID,
 			Target:     "import:" + importPath,
 			Type:       model.EdgeDependency,
 			Label:      importPath,
 			Confidence: 0.9,
 		})
-		infraNodes, infraEdges := common.ClassifyImport(importPath, modID, infraPatterns, "::")
+		infraNodes, infraEdges := common.ClassifyImport(importPath, f.modID, infraPatterns, "::")
 		nodes = append(nodes, infraNodes...)
 		edges = append(edges, infraEdges...)
 	}
 	return nodes, edges
 }
 
-// extractUsePath returns the colon-colon-separated root of a use-declaration.
+// usePath returns the colon-colon-separated root of a use-declaration.
 //
 //	use foo;                  → "foo"
 //	use foo::bar::Baz;        → "foo::bar"    (strip the imported name)
 //	use foo::bar::{Baz, Qux}; → "foo::bar"    (group imports already stop at the prefix)
 //	use foo::{a, b};          → "foo"
-func extractUsePath(useNode *sitter.Node, src []byte) string {
+func (s source) usePath(useNode *sitter.Node) string {
 	for i := 0; i < int(useNode.ChildCount()); i++ {
 		child := useNode.Child(i)
 		switch child.Type() {
 		case "scoped_identifier":
-			return dropLastSegment(child.Content(src))
+			return s.withoutLastSegment(child)
 		case "scoped_use_list":
-			return groupedUsePrefix(child, src)
+			return s.groupedUsePrefix(child)
 		case "use_list":
-			return stripBraceGroup(child.Content(src))
+			return s.beforeBraceGroup(child)
 		case "identifier":
-			return child.Content(src)
+			return s.text(child)
 		}
 	}
 	return ""
 }
 
-// dropLastSegment removes the trailing `::Segment` from a scoped path.
+// withoutLastSegment returns a scoped path without its trailing `::Segment`.
 // "foo::bar::Baz" → "foo::bar"; "foo" → "foo".
-func dropLastSegment(path string) string {
-	path = strings.TrimSpace(path)
+func (s source) withoutLastSegment(scoped *sitter.Node) string {
+	path := strings.TrimSpace(s.text(scoped))
 	if idx := strings.LastIndex(path, "::"); idx != -1 {
 		return path[:idx]
 	}
@@ -188,15 +199,17 @@ func dropLastSegment(path string) string {
 // groupedUsePrefix extracts the path prefix of a scoped_use_list node, which
 // wraps shapes like `foo::bar::{Baz, Qux}`. Tree-sitter exposes the prefix as
 // the `path` child field; when present we use it directly.
-func groupedUsePrefix(node *sitter.Node, src []byte) string {
+func (s source) groupedUsePrefix(node *sitter.Node) string {
 	if p := node.ChildByFieldName("path"); p != nil {
-		return strings.TrimSpace(p.Content(src))
+		return strings.TrimSpace(s.text(p))
 	}
-	return stripBraceGroup(node.Content(src))
+	return s.beforeBraceGroup(node)
 }
 
-// stripBraceGroup trims a trailing `{...}` and any leftover `::` separator.
-func stripBraceGroup(raw string) string {
+// beforeBraceGroup returns a node's text without a trailing `{...}` and any
+// leftover `::` separator.
+func (s source) beforeBraceGroup(node *sitter.Node) string {
+	raw := s.text(node)
 	if brace := strings.Index(raw, "{"); brace != -1 {
 		raw = raw[:brace]
 	}
@@ -236,13 +249,13 @@ var infraPatterns = []common.InfraPattern{
 }
 
 // detectFramework inspects use-declarations to identify the HTTP framework.
-func detectFramework(root *sitter.Node, src []byte) string {
+func (s source) detectFramework(root *sitter.Node) string {
 	for i := 0; i < int(root.ChildCount()); i++ {
 		child := root.Child(i)
 		if child.Type() != "use_declaration" {
 			continue
 		}
-		importPath := extractUsePath(child, src)
+		importPath := s.usePath(child)
 		switch {
 		case strings.HasPrefix(importPath, "actix_web"):
 			return "actix-web"
@@ -264,18 +277,9 @@ var httpRouteMacros = map[string]string{
 	"patch": "PATCH", "head": "HEAD", "options": "OPTIONS",
 }
 
-// routeContext bundles the per-file inputs route extraction needs so the
-// function signature stays below the Go arg threshold.
-type routeContext struct {
-	src       []byte
-	modID     string
-	file      common.SourceFile
-	framework string
-}
-
 // extractRoutes finds attribute-based route definitions like `#[get("/users")]`.
 // Reads the macro name (get/post/...) and the first string literal as the path.
-func extractRoutes(root *sitter.Node, rc routeContext) ([]*model.Node, []*model.Edge) {
+func (f rustFile) extractRoutes(root *sitter.Node) ([]*model.Node, []*model.Edge) {
 	var nodes []*model.Node
 	var edges []*model.Edge
 
@@ -283,27 +287,27 @@ func extractRoutes(root *sitter.Node, rc routeContext) ([]*model.Node, []*model.
 		if node.Type() != "attribute_item" {
 			return
 		}
-		macro, path, ok := parseRouteAttribute(node, rc.src)
+		macro, path, ok := f.src.routeAttribute(node)
 		if !ok {
 			return
 		}
 		line := int(node.StartPoint().Row) + 1
-		endpointID := rc.file.EndpointID(line)
+		endpointID := f.file.EndpointID(line)
 		nodes = append(nodes, &model.Node{
 			ID:       endpointID,
 			Name:     fmt.Sprintf("%s %s", macro, path),
 			Type:     model.NodeEndpoint,
 			Language: "rust",
-			Path:     rc.file.Path,
+			Path:     f.file.Path,
 			Properties: map[string]string{
 				"method":    macro,
 				"route":     path,
 				"line":      fmt.Sprintf("%d", line),
-				"framework": rc.framework,
+				"framework": f.framework,
 			},
 		})
 		edges = append(edges, &model.Edge{
-			Source:     rc.modID,
+			Source:     f.modID,
 			Target:     endpointID,
 			Type:       model.EdgeAPICall,
 			Label:      "serves",
@@ -314,21 +318,17 @@ func extractRoutes(root *sitter.Node, rc routeContext) ([]*model.Node, []*model.
 	return nodes, edges
 }
 
-// parseRouteAttribute recognizes a `#[get("/path")]`-shaped attribute_item and
+// routeAttribute recognizes a `#[get("/path")]`-shaped attribute_item and
 // returns the method label and path string. Looks inside `attribute` →
 // `identifier` (the macro name) plus `token_tree` (the args).
-func parseRouteAttribute(attr *sitter.Node, src []byte) (method, path string, ok bool) {
+func (s source) routeAttribute(attr *sitter.Node) (method, path string, ok bool) {
 	inner := findChildByType(attr, "attribute")
 	if inner == nil {
 		return "", "", false
 	}
 	macroName := ""
-	for i := 0; i < int(inner.ChildCount()); i++ {
-		child := inner.Child(i)
-		if child.Type() == "identifier" {
-			macroName = strings.ToLower(child.Content(src))
-			break
-		}
+	if ident := findChildByType(inner, "identifier"); ident != nil {
+		macroName = strings.ToLower(s.text(ident))
 	}
 	verb, found := httpRouteMacros[macroName]
 	if !found {
@@ -338,7 +338,7 @@ func parseRouteAttribute(attr *sitter.Node, src []byte) (method, path string, ok
 	if tokens == nil {
 		return "", "", false
 	}
-	pathStr := firstStringLiteral(tokens, src)
+	pathStr := s.firstStringLiteral(tokens)
 	if pathStr == "" {
 		return "", "", false
 	}
@@ -358,7 +358,7 @@ func findChildByType(node *sitter.Node, typ string) *sitter.Node {
 
 // firstStringLiteral walks the subtree and returns the first string literal's
 // content with the quotes stripped.
-func firstStringLiteral(node *sitter.Node, src []byte) string {
+func (s source) firstStringLiteral(node *sitter.Node) string {
 	var found string
 	common.WalkTree(node, func(n *sitter.Node) {
 		if found != "" {
@@ -367,8 +367,7 @@ func firstStringLiteral(node *sitter.Node, src []byte) string {
 		if n.Type() != "string_literal" {
 			return
 		}
-		raw := n.Content(src)
-		found = strings.Trim(raw, "\"")
+		found = strings.Trim(s.text(n), "\"")
 	})
 	return found
 }
@@ -381,12 +380,12 @@ var httpClientObjects = map[string]bool{
 
 // extractHTTPCalls detects outbound HTTP client calls of the shape
 // `reqwest::get("https://...")` (function path with a string-literal URL).
-func extractHTTPCalls(root *sitter.Node, src []byte, modID string) ([]*model.Node, []*model.Edge) {
+func (f rustFile) extractHTTPCalls(root *sitter.Node) ([]*model.Node, []*model.Edge) {
 	var nodes []*model.Node
 	var edges []*model.Edge
 
 	common.WalkTree(root, func(node *sitter.Node) {
-		host, method, rawURL, ok := matchHTTPClientCall(node, src)
+		host, method, rawURL, ok := f.src.httpClientCall(node)
 		if !ok {
 			return
 		}
@@ -400,7 +399,7 @@ func extractHTTPCalls(root *sitter.Node, src []byte, modID string) ([]*model.Nod
 			},
 		})
 		edges = append(edges, &model.Edge{
-			Source:     modID,
+			Source:     f.modID,
 			Target:     serviceID,
 			Type:       model.EdgeAPICall,
 			Label:      method + " " + rawURL,
@@ -422,9 +421,9 @@ type httpClientCallSyntax struct {
 	verb string
 }
 
-// parseHTTPClientCallSyntax recognizes a call_expression as an HTTP client
-// call and returns the verb plus arguments node, or ok=false.
-func parseHTTPClientCallSyntax(node *sitter.Node, src []byte) (httpClientCallSyntax, bool) {
+// httpClientCallSyntax recognizes a call_expression as an HTTP client call
+// and returns the verb plus arguments node, or ok=false.
+func (s source) httpClientCallSyntax(node *sitter.Node) (httpClientCallSyntax, bool) {
 	if node.Type() != "call_expression" {
 		return httpClientCallSyntax{}, false
 	}
@@ -432,12 +431,12 @@ func parseHTTPClientCallSyntax(node *sitter.Node, src []byte) (httpClientCallSyn
 	if fn == nil || fn.Type() != "scoped_identifier" {
 		return httpClientCallSyntax{}, false
 	}
-	parts := strings.Split(fn.Content(src), "::")
+	parts := strings.Split(s.text(fn), "::")
 	if len(parts) < 2 {
 		return httpClientCallSyntax{}, false
 	}
 	verb := strings.ToLower(parts[len(parts)-1])
-	if !httpClientObjects[parts[0]] || !isHTTPVerb(verb) {
+	if _, isVerb := httpRouteMacros[verb]; !isVerb || !httpClientObjects[parts[0]] {
 		return httpClientCallSyntax{}, false
 	}
 	args := node.ChildByFieldName("arguments")
@@ -447,14 +446,14 @@ func parseHTTPClientCallSyntax(node *sitter.Node, src []byte) (httpClientCallSyn
 	return httpClientCallSyntax{args: args, verb: verb}, true
 }
 
-// matchHTTPClientCall recognizes `<crate>::<method>(<url-literal>)` shaped
+// httpClientCall recognizes `<crate>::<method>(<url-literal>)` shaped
 // call_expression nodes and returns (host, method, rawURL) on a match.
-func matchHTTPClientCall(node *sitter.Node, src []byte) (host, method, rawURL string, ok bool) {
-	syntax, syntaxOK := parseHTTPClientCallSyntax(node, src)
+func (s source) httpClientCall(node *sitter.Node) (host, method, rawURL string, ok bool) {
+	syntax, syntaxOK := s.httpClientCallSyntax(node)
 	if !syntaxOK {
 		return "", "", "", false
 	}
-	rawURL = firstStringLiteral(syntax.args, src)
+	rawURL = s.firstStringLiteral(syntax.args)
 	if rawURL == "" {
 		return "", "", "", false
 	}
@@ -463,12 +462,6 @@ func matchHTTPClientCall(node *sitter.Node, src []byte) (host, method, rawURL st
 		return "", "", "", false
 	}
 	return h, strings.ToUpper(syntax.verb), rawURL, true
-}
-
-// isHTTPVerb reports whether v is a recognized HTTP method name (lower case).
-func isHTTPVerb(v string) bool {
-	_, ok := httpRouteMacros[v]
-	return ok
 }
 
 // moduleSkippedForSize builds a module node for a Rust file past the size cap.
