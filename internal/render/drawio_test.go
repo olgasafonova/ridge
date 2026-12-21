@@ -41,13 +41,18 @@ func TestDrawIO_HasNodeCells(t *testing.T) {
 	}
 }
 
-func TestDrawIO_HasEdgeCells(t *testing.T) {
+// apiQueriesDBDrawIO renders, at container level, an API service with one
+// labelled read-write edge to a database.
+func apiQueriesDBDrawIO() string {
 	graph := model.NewGraph("/tmp/test")
 	graph.AddNode(&model.Node{ID: "svc:api", Name: "API", Type: model.NodeService})
 	graph.AddNode(&model.Node{ID: "infra:db", Name: "DB", Type: model.NodeDatabase})
 	graph.AddEdge(&model.Edge{Source: "svc:api", Target: "infra:db", Type: model.EdgeReadWrite, Label: "queries"})
+	return DrawIO(graph, Options{ViewLevel: ViewContainer})
+}
 
-	out := DrawIO(graph, Options{ViewLevel: ViewContainer})
+func TestDrawIO_HasEdgeCells(t *testing.T) {
+	out := apiQueriesDBDrawIO()
 
 	if !strings.Contains(out, `edge="1"`) {
 		t.Fatal("edges should have edge='1' attribute")
@@ -120,12 +125,7 @@ func TestDrawIO_TopologicalLayout(t *testing.T) {
 }
 
 func TestDrawIO_CurvedEdges(t *testing.T) {
-	graph := model.NewGraph("/tmp/test")
-	graph.AddNode(&model.Node{ID: "svc:api", Name: "API", Type: model.NodeService})
-	graph.AddNode(&model.Node{ID: "infra:db", Name: "DB", Type: model.NodeDatabase})
-	graph.AddEdge(&model.Edge{Source: "svc:api", Target: "infra:db", Type: model.EdgeReadWrite, Label: "queries"})
-
-	out := DrawIO(graph, Options{ViewLevel: ViewContainer})
+	out := apiQueriesDBDrawIO()
 
 	if !strings.Contains(out, "curved=1") {
 		t.Fatal("edges should use curved style")

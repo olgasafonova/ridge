@@ -1,6 +1,7 @@
 package render
 
 import (
+	"slices"
 	"sort"
 	"testing"
 
@@ -24,28 +25,34 @@ func TestPruneSuperNodes_PrunesHighFanIn(t *testing.T) {
 	vg := makeTestVisibleGraph()
 	pruned := PruneSuperNodes(vg, 0.5)
 
-	if len(pruned) != 1 || pruned[0] != "logging" {
+	if !slices.Equal(pruned, []string{"logging"}) {
 		t.Fatalf("expected [logging] pruned, got %v", pruned)
 	}
 
 	// Verify logging node is removed
-	for _, n := range vg.Nodes {
-		if n.ID == "pkg:logging" {
-			t.Fatal("logging node should have been removed")
-		}
+	if hasNodeID(vg, "pkg:logging") {
+		t.Fatal("logging node should have been removed")
 	}
 
 	// Verify edges to/from logging are removed
-	for _, e := range vg.Edges {
-		if e.Source == "pkg:logging" || e.Target == "pkg:logging" {
-			t.Fatal("edges involving logging should have been removed")
-		}
+	if touchesNode(vg, "pkg:logging") {
+		t.Fatal("edges involving logging should have been removed")
 	}
 
 	// A->B edge should survive
 	if len(vg.Edges) != 1 {
 		t.Fatalf("expected 1 remaining edge (A->B), got %d", len(vg.Edges))
 	}
+}
+
+// hasNodeID reports whether vg still holds the node id.
+func hasNodeID(vg *VisibleGraph, id string) bool {
+	return slices.ContainsFunc(vg.Nodes, func(n *model.Node) bool { return n.ID == id })
+}
+
+// touchesNode reports whether any edge of vg starts or ends at id.
+func touchesNode(vg *VisibleGraph, id string) bool {
+	return slices.ContainsFunc(vg.Edges, func(e *model.Edge) bool { return e.Source == id || e.Target == id })
 }
 
 func TestPruneSuperNodes_ThresholdAt100(t *testing.T) {

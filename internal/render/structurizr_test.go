@@ -29,11 +29,15 @@ func TestStructurizr_ContainsModel(t *testing.T) {
 	}
 }
 
-func TestStructurizr_DatabaseTagged(t *testing.T) {
+// singleNodeStructurizr renders, at container level, a graph holding only node.
+func singleNodeStructurizr(node *model.Node) string {
 	graph := model.NewGraph("/tmp/test")
-	graph.AddNode(&model.Node{ID: "infra:db", Name: "PostgreSQL", Type: model.NodeDatabase})
+	graph.AddNode(node)
+	return Structurizr(graph, Options{ViewLevel: ViewContainer})
+}
 
-	out := Structurizr(graph, Options{ViewLevel: ViewContainer})
+func TestStructurizr_DatabaseTagged(t *testing.T) {
+	out := singleNodeStructurizr(&model.Node{ID: "infra:db", Name: "PostgreSQL", Type: model.NodeDatabase})
 
 	if !strings.Contains(out, `tags "Database"`) {
 		t.Fatal("database container should have Database tag")
@@ -44,10 +48,7 @@ func TestStructurizr_DatabaseTagged(t *testing.T) {
 }
 
 func TestStructurizr_QueueTagged(t *testing.T) {
-	graph := model.NewGraph("/tmp/test")
-	graph.AddNode(&model.Node{ID: "infra:queue", Name: "RabbitMQ", Type: model.NodeQueue})
-
-	out := Structurizr(graph, Options{ViewLevel: ViewContainer})
+	out := singleNodeStructurizr(&model.Node{ID: "infra:queue", Name: "RabbitMQ", Type: model.NodeQueue})
 
 	if !strings.Contains(out, `tags "Queue"`) {
 		t.Fatal("queue container should have Queue tag")
@@ -55,10 +56,7 @@ func TestStructurizr_QueueTagged(t *testing.T) {
 }
 
 func TestStructurizr_HasViews(t *testing.T) {
-	graph := model.NewGraph("/tmp/test")
-	graph.AddNode(&model.Node{ID: "svc:api", Name: "API", Type: model.NodeService})
-
-	out := Structurizr(graph, Options{ViewLevel: ViewContainer})
+	out := singleNodeStructurizr(&model.Node{ID: "svc:api", Name: "API", Type: model.NodeService})
 
 	if !strings.Contains(out, "views {") {
 		t.Fatal("Structurizr output should contain views block")
@@ -69,10 +67,7 @@ func TestStructurizr_HasViews(t *testing.T) {
 }
 
 func TestStructurizr_ExternalSystem(t *testing.T) {
-	graph := model.NewGraph("/tmp/test")
-	graph.AddNode(&model.Node{ID: "infra:ext", Name: "External API", Type: model.NodeExternalAPI})
-
-	out := Structurizr(graph, Options{ViewLevel: ViewContainer})
+	out := singleNodeStructurizr(&model.Node{ID: "infra:ext", Name: "External API", Type: model.NodeExternalAPI})
 
 	if !strings.Contains(out, `tags "External"`) {
 		t.Fatal("external systems should have External tag")
