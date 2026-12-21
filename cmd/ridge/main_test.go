@@ -84,29 +84,34 @@ func TestToolsListAdvertisesCacheTTL(t *testing.T) {
 func TestServerInstructionsCoverRegistries(t *testing.T) {
 	instructions := buildServerInstructions()
 
-	languages := tools.SupportedLanguages()
-	if len(languages) == 0 {
-		t.Fatal("tools.SupportedLanguages() returned no languages; the analyzer registry is empty")
+	registries := []struct {
+		kind  string // what one entry is, for the failure message
+		items []string
+	}{
+		{"supported language (tools.SupportedLanguages, the analyzer registry)", tools.SupportedLanguages()},
+		{"output format (tools.SupportedFormats, the render dispatch map)", tools.SupportedFormats()},
 	}
-	for _, lang := range languages {
-		if !strings.Contains(instructions, lang) {
-			t.Errorf("server instructions missing supported language %q", lang)
-		}
-	}
-
-	formats := tools.SupportedFormats()
-	if len(formats) == 0 {
-		t.Fatal("tools.SupportedFormats() returned no formats; the render dispatch map is empty")
-	}
-	for _, format := range formats {
-		if !strings.Contains(instructions, format) {
-			t.Errorf("server instructions missing output format %q", format)
-		}
+	for _, reg := range registries {
+		requireAllMentioned(t, instructions, reg.kind, reg.items)
 	}
 
 	// A placeholder-count mismatch between the template and buildServerInstructions
 	// would surface as a fmt error marker in the rendered text.
 	if strings.Contains(instructions, "%!") {
 		t.Errorf("server instructions contain an unrendered fmt placeholder:\n%s", instructions)
+	}
+}
+
+// requireAllMentioned fails when the registry is empty and reports each item
+// missing from the server instructions.
+func requireAllMentioned(t *testing.T, instructions, kind string, items []string) {
+	t.Helper()
+	if len(items) == 0 {
+		t.Fatalf("registry is empty: no %s", kind)
+	}
+	for _, item := range items {
+		if !strings.Contains(instructions, item) {
+			t.Errorf("server instructions missing %s %q", kind, item)
+		}
 	}
 }

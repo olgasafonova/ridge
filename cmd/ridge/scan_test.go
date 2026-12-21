@@ -135,7 +135,8 @@ func TestScanCommand_Help(t *testing.T) {
 	if code != exitOK {
 		t.Errorf("exit %d, want %d", code, exitOK)
 	}
-	if stdout != "" || !strings.Contains(stderr, "Usage: code-to-arch scan") || !strings.Contains(stderr, "-skip-glob") {
+	helpOnStderr := strings.Contains(stderr, "Usage: code-to-arch scan") && strings.Contains(stderr, "-skip-glob")
+	if stdout != "" || !helpOnStderr {
 		t.Errorf("help not printed to stderr:\nstdout=%q\nstderr=%q", stdout, stderr)
 	}
 }
