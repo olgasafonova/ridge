@@ -42,10 +42,8 @@ func TestPathSuffixes(t *testing.T) {
 		}
 	}
 	// Should never include the bare leaf alone.
-	for _, g := range got {
-		if g == "scanner" {
-			t.Errorf("bare leaf segment %q should not be indexed: %v", g, got)
-		}
+	if slices.Contains(got, "scanner") {
+		t.Errorf("bare leaf segment %q should not be indexed: %v", "scanner", got)
 	}
 }
 
