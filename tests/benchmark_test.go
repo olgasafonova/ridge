@@ -47,65 +47,71 @@ func BenchmarkScan(b *testing.B) {
 	s := newBenchScanner()
 
 	for _, target := range targets {
-		target := target // capture
-
 		// Check path exists; skip gracefully if missing
 		if _, statErr := os.Stat(target.path); os.IsNotExist(statErr) {
-			b.Run(target.name+"/cold", func(b *testing.B) {
-				b.Skipf("path not found, skipping: %s", target.path)
-			})
-			b.Run(target.name+"/warm", func(b *testing.B) {
-				b.Skipf("path not found, skipping: %s", target.path)
-			})
+			skipMissingTarget(b, target.name, target.path)
 			continue
 		}
 
-		// ----------------------------------------------------------------
-		// Cold scan: ScanState starts empty (no cached results)
-		// ----------------------------------------------------------------
+		// Cold scan: ScanState starts empty (no cached results).
 		var coldState *scanner.ScanState // populated by cold run for warm pass
-
 		b.Run(target.name+"/cold", func(b *testing.B) {
-			b.ResetTimer()
-			for range b.N {
-				state := scanner.NewScanState(target.path)
-				opts := scanner.ScanOptions{State: state}
-
-				result, scanErr := s.ScanWithOptions(context.Background(), target.path, opts)
-				if scanErr != nil {
-					b.Fatalf("cold scan failed: %v", scanErr)
-				}
-				if result.Graph.NodeCount() == 0 {
-					b.Fatal("expected at least one node")
-				}
-
-				// Keep the last state for the warm benchmark below.
-				// b.N is 1 when using -benchtime=1x, so this is safe.
-				coldState = state
-			}
+			coldState = benchColdScan(b, s, target.path)
 		})
 
-		// ----------------------------------------------------------------
 		// Warm scan: re-scan with state populated from the cold run.
 		// Files haven't changed so the cache should absorb most work.
-		// ----------------------------------------------------------------
 		b.Run(target.name+"/warm", func(b *testing.B) {
-			if coldState == nil {
-				b.Skip("cold scan did not produce state (cold benchmark may have been skipped)")
-			}
-
-			b.ResetTimer()
-			for range b.N {
-				opts := scanner.ScanOptions{State: coldState}
-
-				result, scanErr := s.ScanWithOptions(context.Background(), target.path, opts)
-				if scanErr != nil {
-					b.Fatalf("warm scan failed: %v", scanErr)
-				}
-				if result.Graph.NodeCount() == 0 {
-					b.Fatal("expected at least one node after warm scan")
-				}
-			}
+			benchWarmScan(b, s, target.path, coldState)
 		})
+	}
+}
+
+// skipMissingTarget reports both sub-benchmarks of a target as skipped.
+func skipMissingTarget(b *testing.B, name, path string) {
+	b.Helper()
+	for _, pass := range []string{"/cold", "/warm"} {
+		b.Run(name+pass, func(b *testing.B) {
+			b.Skipf("path not found, skipping: %s", path)
+		})
+	}
+}
+
+// benchColdScan scans path b.N times, each from an empty ScanState, and
+// returns the last state for the warm benchmark. b.N is 1 when using
+// -benchtime=1x, so keeping the last state is safe.
+func benchColdScan(b *testing.B, s *scanner.Scanner, path string) *scanner.ScanState {
+	b.Helper()
+	var state *scanner.ScanState
+	b.ResetTimer()
+	for range b.N {
+		state = scanner.NewScanState(path)
+		benchScanOnce(b, s, path, state)
+	}
+	return state
+}
+
+// benchWarmScan re-scans path b.N times with the cold run's state.
+func benchWarmScan(b *testing.B, s *scanner.Scanner, path string, coldState *scanner.ScanState) {
+	b.Helper()
+	if coldState == nil {
+		b.Skip("cold scan did not produce state (cold benchmark may have been skipped)")
+	}
+	b.ResetTimer()
+	for range b.N {
+		benchScanOnce(b, s, path, coldState)
+	}
+}
+
+// benchScanOnce runs one scan with state and fails on an error or an empty
+// graph; the sub-benchmark name says whether it was the cold or warm pass.
+func benchScanOnce(b *testing.B, s *scanner.Scanner, path string, state *scanner.ScanState) {
+	b.Helper()
+	result, scanErr := s.ScanWithOptions(context.Background(), path, scanner.ScanOptions{State: state})
+	if scanErr != nil {
+		b.Fatalf("%s: scan failed: %v", b.Name(), scanErr)
+	}
+	if result.Graph.NodeCount() == 0 {
+		b.Fatalf("%s: expected at least one node", b.Name())
 	}
 }
