@@ -18,18 +18,19 @@ import (
 
 // ArchGenerateArgs are the arguments for arch_generate.
 type ArchGenerateArgs struct {
-	Path           string  `json:"path" jsonschema:"Absolute filesystem path to the codebase to analyze. Supply either path or repo; path takes precedence when both are set."`
-	Repo           string  `json:"repo,omitempty" jsonschema:"Alias of a codebase previously registered with arch_registry_add, used instead of path. Supply either path or repo; path takes precedence when both are set."`
-	Format         string  `json:"format,omitempty" jsonschema:"Diagram output format: mermaid (default), plantuml, c4, structurizr, json, drawio, excalidraw, html, or forcegraph."`
-	ViewLevel      string  `json:"view_level,omitempty" jsonschema:"Abstraction level: system (service overview), container (services, databases and queues; the default), or component (internal packages and modules). HTML output defaults to component instead, because container renders near-empty for Go MCP servers."`
-	Title          string  `json:"title,omitempty" jsonschema:"Title rendered on the diagram. Defaults to a generated title when omitted."`
-	Direction      string  `json:"direction,omitempty" jsonschema:"Layout direction, in Mermaid terms: TB (top to bottom, the default), LR, RL, or BT. Only mermaid and plantuml honour it."`
-	ThemeBG        string  `json:"theme_bg,omitempty" jsonschema:"Background colour for the rendered diagram, as a CSS colour (e.g. #0d1117)."`
-	ThemeFG        string  `json:"theme_fg,omitempty" jsonschema:"Foreground and text colour for the rendered diagram, as a CSS colour (e.g. #e6edf3)."`
-	PruneThreshold float64 `json:"prune_threshold,omitempty" jsonschema:"Drop nodes whose relative importance falls below this fraction (0 to 1), to thin a dense diagram. Pruned node names are listed in the result. Unset disables pruning."`
-	MinDegree      int     `json:"min_degree,omitempty" jsonschema:"Drop nodes with fewer than this many connected edges. Useful for hiding leaf nodes on a large graph; the result notes when this emptied the diagram. Unset disables the filter."`
-	GroupDepth     int     `json:"group_depth,omitempty" jsonschema:"Collapse files into one box per folder, cut to this many path segments below the scan root (2 gives src/lib, src/routes). Arrows between folders are labelled with the number of file-to-file links they merge. Use on large module graphs. Unset keeps one box per file."`
-	MaxChars       int     `json:"max_chars,omitempty" jsonschema:"Longest diagram to return, in characters. Omitted or 0 uses the default of 100000. A longer diagram is cut, truncated is set, total_chars gives the full length, and a note names the max_chars that returns it whole. HTML output runs to about 900000 characters and forcegraph to about 290000, so raise this for those formats."`
+	Path           string   `json:"path" jsonschema:"Absolute filesystem path to the codebase to analyze. Supply either path or repo; path takes precedence when both are set."`
+	Repo           string   `json:"repo,omitempty" jsonschema:"Alias of a codebase previously registered with arch_registry_add, used instead of path. Supply either path or repo; path takes precedence when both are set."`
+	Format         string   `json:"format,omitempty" jsonschema:"Diagram output format: mermaid (default), plantuml, c4, structurizr, json, drawio, excalidraw, html, or forcegraph."`
+	ViewLevel      string   `json:"view_level,omitempty" jsonschema:"Abstraction level: system (service overview), container (services, databases and queues; the default), or component (internal packages and modules). HTML output defaults to component instead, because container renders near-empty for Go MCP servers."`
+	Title          string   `json:"title,omitempty" jsonschema:"Title rendered on the diagram. Defaults to a generated title when omitted."`
+	Direction      string   `json:"direction,omitempty" jsonschema:"Layout direction, in Mermaid terms: TB (top to bottom, the default), LR, RL, or BT. Only mermaid and plantuml honour it."`
+	ThemeBG        string   `json:"theme_bg,omitempty" jsonschema:"Background colour for the rendered diagram, as a CSS colour (e.g. #0d1117)."`
+	ThemeFG        string   `json:"theme_fg,omitempty" jsonschema:"Foreground and text colour for the rendered diagram, as a CSS colour (e.g. #e6edf3)."`
+	PruneThreshold float64  `json:"prune_threshold,omitempty" jsonschema:"Drop nodes whose relative importance falls below this fraction (0 to 1), to thin a dense diagram. Pruned node names are listed in the result. Unset disables pruning."`
+	MinDegree      int      `json:"min_degree,omitempty" jsonschema:"Drop nodes with fewer than this many connected edges. Useful for hiding leaf nodes on a large graph; the result notes when this emptied the diagram. Unset disables the filter."`
+	GroupDepth     int      `json:"group_depth,omitempty" jsonschema:"Collapse files into one box per folder, cut to this many path segments below the scan root (2 gives src/lib, src/routes). Arrows between folders are labelled with the number of file-to-file links they merge. Use on large module graphs. Unset keeps one box per file."`
+	MaxChars       int      `json:"max_chars,omitempty" jsonschema:"Longest diagram to return, in characters. Omitted or 0 uses the default of 100000. A longer diagram is cut, truncated is set, total_chars gives the full length, and a note names the max_chars that returns it whole. HTML output runs to about 900000 characters and forcegraph to about 290000, so raise this for those formats."`
+	Select         []string `json:"select,omitempty" jsonschema:"Node IDs or names to look up in the readback, matched as case-insensitive substrings. When set, readback.kept and readback.dropped list only matching nodes, each kept node with the names on its incoming and outgoing edges. Use it to answer whether a node is in the diagram and what connects to it. Unset lists every node, up to 200 per list."`
 	ScanControl
 }
 
@@ -46,6 +47,9 @@ type ArchGenerateResult struct {
 	// before any cut. It equals len(Diagram) in characters when Truncated
 	// is false.
 	TotalChars int `json:"total_chars"`
+	// Readback lists kept and dropped nodes, edges per node and entry
+	// points. It describes the whole diagram even when Truncated is true.
+	Readback *DiagramReadback `json:"readback"`
 }
 
 // DefaultMaxChars is the diagram length arch_generate returns when the caller
@@ -88,6 +92,7 @@ func (h *HandlerRegistry) archGenerate(ctx context.Context, args ArchGenerateArg
 		Summary:     graph.Summary(),
 		PrunedNodes: prunedNodes,
 		Notes:       notes,
+		Readback:    buildReadback(graph, opts, args.Select),
 	}
 	applyCharLimit(res, args.MaxChars)
 	return res, nil
