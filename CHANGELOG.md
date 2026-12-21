@@ -15,6 +15,11 @@ change tool arguments or result fields.
   what they reach. The new `select` argument narrows it to named nodes. It is
   built from the graph, so a `max_chars` cut does not change it. Before, only
   nodes dropped by `prune_threshold` were named.
+- The readback's edges match the drawn arrows: for the formats that leave out
+  an arrow a longer path already implies (Mermaid, PlantUML, C4, Structurizr,
+  draw.io, Excalidraw), the readback leaves it out too. A neighbour or reach
+  list cut at 50 names now carries `in_total`, `out_total` or `reaches_total`
+  with the full count.
 - `arch_diff`, `arch_drift` and `arch_drift_explain` report `coverage`: files
   analyzed and failed on each side, truncation, and whether the two scans are
   directly comparable, with the reasons when they are not. A file that parsed

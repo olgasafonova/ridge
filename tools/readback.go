@@ -40,12 +40,16 @@ type DiagramReadback struct {
 
 // ReadbackNode is a node in the diagram with the names of the nodes on its
 // incoming and outgoing edges.
+// InTotal and OutTotal are set only when In or Out was cut at
+// readbackReachCap, and give the full count.
 type ReadbackNode struct {
-	ID   string   `json:"id"`
-	Name string   `json:"name"`
-	Type string   `json:"type"`
-	In   []string `json:"in,omitempty"`
-	Out  []string `json:"out,omitempty"`
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Type     string   `json:"type"`
+	In       []string `json:"in,omitempty"`
+	InTotal  int      `json:"in_total,omitempty"`
+	Out      []string `json:"out,omitempty"`
+	OutTotal int      `json:"out_total,omitempty"`
 }
 
 // DroppedNode is a node left out of the diagram and the option that dropped it.
@@ -57,11 +61,13 @@ type DroppedNode struct {
 }
 
 // EntryPoint is a kept node where a request or call starts, with the names of
-// the kept nodes it reaches over kept edges.
+// the kept nodes it reaches over kept edges. ReachesTotal is set only when
+// Reaches was cut at readbackReachCap, and gives the full count.
 type EntryPoint struct {
-	ID      string   `json:"id"`
-	Name    string   `json:"name"`
-	Reaches []string `json:"reaches,omitempty"`
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Reaches      []string `json:"reaches,omitempty"`
+	ReachesTotal int      `json:"reaches_total,omitempty"`
 }
 
 // buildReadback replays the render filters on graph, records which nodes each
@@ -83,7 +89,17 @@ func buildReadback(graph *model.ArchGraph, opts render.Options, sel []string) *D
 
 // replayFilters runs the steps of render.PrepareGraph one at a time and
 // returns the visible graph plus every node removed, tagged with the step.
+// When the format's renderer drops edges a longer path implies, the returned
+// graph drops them too, so the readback's edges match the drawn arrows.
 func replayFilters(graph *model.ArchGraph, opts render.Options) (*render.VisibleGraph, []DroppedNode) {
+	vg, dropped := replayNodeFilters(graph, opts)
+	if render.ReducesEdges(opts) {
+		vg.TransitiveReduce()
+	}
+	return vg, dropped
+}
+
+func replayNodeFilters(graph *model.ArchGraph, opts render.Options) (*render.VisibleGraph, []DroppedNode) {
 	vg := render.FilterGraph(graph, opts.ViewLevel)
 	dropped := missingNodes(graph.Nodes(), vg.IDs, ReasonViewLevel)
 
@@ -147,15 +163,20 @@ func buildAdjacency(edges []*model.Edge) (in, out adjacency) {
 	return in, out
 }
 
-// names turns IDs into sorted, unique display names, capped at readbackReachCap.
-func names(ids []string, nameOf map[string]string) []string {
-	list := make([]string, 0, len(ids))
+// names turns IDs into sorted, unique display names, capped at
+// readbackReachCap. total is the uncut count when the list was cut, else 0,
+// so it fills an omitempty *_total field only when there is more to see.
+func names(ids []string, nameOf map[string]string) (list []string, total int) {
+	list = make([]string, 0, len(ids))
 	for _, id := range ids {
 		list = append(list, nameOf[id])
 	}
 	slices.Sort(list)
 	list = slices.Compact(list)
-	return list[:min(len(list), readbackReachCap)]
+	if len(list) > readbackReachCap {
+		return list[:readbackReachCap], len(list)
+	}
+	return list, 0
 }
 
 func keptNodes(vg *render.VisibleGraph, match selector) []ReadbackNode {
@@ -165,10 +186,10 @@ func keptNodes(vg *render.VisibleGraph, match selector) []ReadbackNode {
 		if !match.matches(n.ID, n.Name) {
 			continue
 		}
-		kept = append(kept, ReadbackNode{
-			ID: n.ID, Name: n.Name, Type: string(n.Type),
-			In: names(in[n.ID], vg.Names), Out: names(out[n.ID], vg.Names),
-		})
+		node := ReadbackNode{ID: n.ID, Name: n.Name, Type: string(n.Type)}
+		node.In, node.InTotal = names(in[n.ID], vg.Names)
+		node.Out, node.OutTotal = names(out[n.ID], vg.Names)
+		kept = append(kept, node)
 	}
 	return kept
 }
@@ -183,7 +204,9 @@ func entryPoints(vg *render.VisibleGraph) []EntryPoint {
 	}
 	eps := make([]EntryPoint, 0, len(starts))
 	for _, n := range starts {
-		eps = append(eps, EntryPoint{ID: n.ID, Name: n.Name, Reaches: names(reachable(out, n.ID), vg.Names)})
+		ep := EntryPoint{ID: n.ID, Name: n.Name}
+		ep.Reaches, ep.ReachesTotal = names(reachable(out, n.ID), vg.Names)
+		eps = append(eps, ep)
 	}
 	return eps
 }
