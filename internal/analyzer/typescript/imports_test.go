@@ -74,19 +74,11 @@ func TestAnalyzeRooted_ReexportsAreDependencies(t *testing.T) {
 	}
 
 	reexports := dependencyProps(edges, model.EdgeReexportedNames)
-	wantReexports := map[string]string{
+	requireReexports(t, reexports, map[string]string{
 		"mod:src/lib/Bar.svelte":       "default=Bar,helper=helper",
 		"mod:src/lib/components/index": "*=*",
 		"mod:src/lib/utils":            "*=utils",
-	}
-	if len(reexports) != len(wantReexports) {
-		t.Fatalf("re-export edges = %v, want %v", reexports, wantReexports)
-	}
-	for target, pairs := range wantReexports {
-		if reexports[target] != pairs {
-			t.Errorf("%s reexports = %q, want %q", target, reexports[target], pairs)
-		}
-	}
+	})
 
 	names := dependencyProps(edges, model.EdgeImportedNames)
 	if names["mod:src/lib/Bar.svelte"] != "helper" {
@@ -96,13 +88,31 @@ func TestAnalyzeRooted_ReexportsAreDependencies(t *testing.T) {
 		t.Errorf("export {} from takes nothing; names = %q, present %v", v, ok)
 	}
 
-	deps := 0
-	for _, e := range edges {
-		if e.Type == model.EdgeDependency {
-			deps++
-		}
-	}
-	if deps != 4 {
+	if deps := countEdgesOfType(edges, model.EdgeDependency); deps != 4 {
 		t.Errorf("want 4 dependency edges (one per module), got %d", deps)
 	}
+}
+
+// requireReexports fails unless got holds exactly the want target-to-pairs map.
+func requireReexports(t *testing.T, got, want map[string]string) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("re-export edges = %v, want %v", got, want)
+	}
+	for target, pairs := range want {
+		if got[target] != pairs {
+			t.Errorf("%s reexports = %q, want %q", target, got[target], pairs)
+		}
+	}
+}
+
+// countEdgesOfType counts the edges of one type.
+func countEdgesOfType(edges []*model.Edge, typ model.EdgeType) int {
+	n := 0
+	for _, e := range edges {
+		if e.Type == typ {
+			n++
+		}
+	}
+	return n
 }

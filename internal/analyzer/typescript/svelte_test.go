@@ -68,24 +68,17 @@ func TestAnalyzeRooted_SvelteComponent(t *testing.T) {
 		t.Fatalf("AnalyzeRooted failed: %v", err)
 	}
 	mod := moduleNode(t, nodes)
-	if mod.ID != "mod:src/routes/+page.svelte" || mod.Name != "+page.svelte" || mod.Language != "svelte" {
+	if got := [3]string{mod.ID, mod.Name, mod.Language}; got != [3]string{"mod:src/routes/+page.svelte", "+page.svelte", "svelte"} {
 		t.Fatalf("module = %+v", mod)
 	}
 
-	targets := dependencyTargets(edges)
-	for _, want := range []string{"mod:src/lib/Gauge.svelte", "mod:src/lib/counter.svelte.ts", "mod:src/routes/helper"} {
-		if !targets[want] {
-			t.Fatalf("missing dependency target %q; got %v", want, targets)
-		}
-	}
+	requireTargets(t, dependencyTargets(edges), "mod:src/lib/Gauge.svelte", "mod:src/lib/counter.svelte.ts", "mod:src/routes/helper")
 
-	var call *model.Edge
-	for _, e := range edges {
-		if e.Type == model.EdgeAPICall {
-			call = e
-		}
+	call := lastAPICall(edges)
+	if call == nil {
+		t.Fatal("api call edge = nil")
 	}
-	if call == nil || call.Target != "route:POST /api/trace" || call.Properties["line"] != "6" {
+	if got := [2]string{call.Target, call.Properties["line"]}; got != [2]string{"route:POST /api/trace", "6"} {
 		t.Fatalf("api call edge = %+v", call)
 	}
 
@@ -97,4 +90,15 @@ func TestAnalyzeRooted_SvelteComponent(t *testing.T) {
 	if id := moduleNode(t, tsNodes).ID; id != "mod:src/routes/+page" {
 		t.Fatalf("+page.ts module ID = %q", id)
 	}
+}
+
+// lastAPICall returns the last API-call edge, or nil when there is none.
+func lastAPICall(edges []*model.Edge) *model.Edge {
+	var call *model.Edge
+	for _, e := range edges {
+		if e.Type == model.EdgeAPICall {
+			call = e
+		}
+	}
+	return call
 }

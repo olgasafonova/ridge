@@ -2,6 +2,7 @@ package typescript
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -39,24 +40,30 @@ func TestCallHelpers_NodesWithoutArguments(t *testing.T) {
 	src := []byte("const x = 1;\n")
 	root := parseTS(t, string(src))
 
-	if got := receiverName(nil, src); got != "" {
-		t.Errorf("receiverName(nil) = %q, want empty", got)
+	// Each call is rendered as text so one table covers helpers with
+	// different return types; want is the rendering of the empty result.
+	checks := []struct {
+		call string
+		got  func() string
+		want string
+	}{
+		{"receiverName(nil)", func() string { return receiverName(nil, src) }, ""},
+		{"propertyName(nil)", func() string { return propertyName(nil, src) }, ""},
+		{"argCount", func() string { return fmt.Sprint(argCount(root)) }, "0"},
+		{"firstArg", func() string { return fmt.Sprint(firstArg(root) == nil) }, "true"},
+		{"firstURLArg", func() string { return stringAndOK(firstURLArg(root, src)) }, `"" false`},
+		{"firstStringArg", func() string { return stringAndOK(firstStringArg(root, src)) }, `"" false`},
 	}
-	if got := propertyName(nil, src); got != "" {
-		t.Errorf("propertyName(nil) = %q, want empty", got)
+	for _, c := range checks {
+		if got := c.got(); got != c.want {
+			t.Errorf("%s = %s, want %s", c.call, got, c.want)
+		}
 	}
-	if got := argCount(root); got != 0 {
-		t.Errorf("argCount = %d, want 0", got)
-	}
-	if arg := firstArg(root); arg != nil {
-		t.Errorf("firstArg = %v, want nil", arg)
-	}
-	if s, ok := firstURLArg(root, src); ok || s != "" {
-		t.Errorf("firstURLArg = %q, %v; want empty, false", s, ok)
-	}
-	if s, ok := firstStringArg(root, src); ok || s != "" {
-		t.Errorf("firstStringArg = %q, %v; want empty, false", s, ok)
-	}
+}
+
+// stringAndOK renders a (string, bool) result as `"s" ok`.
+func stringAndOK(s string, ok bool) string {
+	return fmt.Sprintf("%q %v", s, ok)
 }
 
 // A route registered on a call result (getRouter().get) has no receiver name;
