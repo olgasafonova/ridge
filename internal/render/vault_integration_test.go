@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/olgasafonova/ridge/internal/analyzer/markdown"
+	"github.com/olgasafonova/ridge/internal/model"
 	"github.com/olgasafonova/ridge/internal/render"
 	"github.com/olgasafonova/ridge/internal/scanner"
 )
@@ -20,23 +21,7 @@ import (
 //	MARKDOWN_INTEGRATION_VAULT=~/Documents/obsidian-home/AI-Knowledge \
 //	  go test -v -run TestVaultRender ./internal/render/
 func TestVaultRender(t *testing.T) {
-	root := os.Getenv("MARKDOWN_INTEGRATION_VAULT")
-	if root == "" {
-		t.Skip("MARKDOWN_INTEGRATION_VAULT not set")
-	}
-	if _, err := os.Stat(root); err != nil {
-		t.Skipf("vault root unreachable: %v", err)
-	}
-
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	s := scanner.New(logger, markdown.New())
-
-	res, err := s.ScanWithOptions(context.Background(), root, scanner.ScanOptions{
-		Timeout: 60 * time.Second,
-	})
-	if err != nil {
-		t.Fatalf("scan: %v", err)
-	}
+	graph := scanVaultGraph(t)
 
 	outDir := filepath.Join(os.TempDir(), "code-to-arch-vault-render")
 	if err := os.MkdirAll(outDir, 0755); err != nil {
@@ -61,12 +46,7 @@ func TestVaultRender(t *testing.T) {
 			Direction:      "LR",
 			PruneThreshold: c.threshold,
 		}
-		out := render.Mermaid(res.Graph, opts)
-		path := filepath.Join(outDir, c.file)
-		if err := os.WriteFile(path, []byte(out), 0644); err != nil {
-			t.Fatal(err)
-		}
-		t.Logf("%s (%d bytes): %s", c.name, len(out), path)
+		writeRendering(t, c.name, filepath.Join(outDir, c.file), render.Mermaid(graph, opts))
 	}
 
 	htmlOpts := render.Options{
@@ -76,12 +56,7 @@ func TestVaultRender(t *testing.T) {
 		Direction: "TB",
 		MinDegree: 10,
 	}
-	html := render.HTML(res.Graph, htmlOpts)
-	htmlPath := filepath.Join(outDir, "vault.html")
-	if err := os.WriteFile(htmlPath, []byte(html), 0644); err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("html (%d bytes): %s", len(html), htmlPath)
+	writeRendering(t, "html", filepath.Join(outDir, "vault.html"), render.HTML(graph, htmlOpts))
 
 	forceOpts := render.Options{
 		Format:    render.FormatForceGraph,
@@ -89,10 +64,37 @@ func TestVaultRender(t *testing.T) {
 		Title:     "AI Knowledge — force-directed",
 		MinDegree: 3,
 	}
-	force := render.ForceGraph(res.Graph, forceOpts)
-	forcePath := filepath.Join(outDir, "vault-force.html")
-	if err := os.WriteFile(forcePath, []byte(force), 0644); err != nil {
+	writeRendering(t, "forcegraph", filepath.Join(outDir, "vault-force.html"), render.ForceGraph(graph, forceOpts))
+}
+
+// scanVaultGraph scans MARKDOWN_INTEGRATION_VAULT with the markdown analyzer,
+// skipping the test when the variable is unset or the folder unreachable.
+func scanVaultGraph(t *testing.T) *model.ArchGraph {
+	t.Helper()
+	root := os.Getenv("MARKDOWN_INTEGRATION_VAULT")
+	if root == "" {
+		t.Skip("MARKDOWN_INTEGRATION_VAULT not set")
+	}
+	if _, err := os.Stat(root); err != nil {
+		t.Skipf("vault root unreachable: %v", err)
+	}
+
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	s := scanner.New(logger, markdown.New())
+	res, err := s.ScanWithOptions(context.Background(), root, scanner.ScanOptions{
+		Timeout: 60 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	return res.Graph
+}
+
+// writeRendering writes one rendering to path and logs its size.
+func writeRendering(t *testing.T, name, path, out string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(out), 0644); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("forcegraph (%d bytes): %s", len(force), forcePath)
+	t.Logf("%s (%d bytes): %s", name, len(out), path)
 }

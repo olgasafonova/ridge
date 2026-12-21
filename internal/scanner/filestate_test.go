@@ -24,7 +24,7 @@ func TestDetectChanges_NewFiles(t *testing.T) {
 	if len(cs.Added) != 2 {
 		t.Errorf("expected 2 added, got %d", len(cs.Added))
 	}
-	if len(cs.Unchanged) != 0 || len(cs.Modified) != 0 || len(cs.Deleted) != 0 {
+	if len(cs.Unchanged)+len(cs.Modified)+len(cs.Deleted) != 0 {
 		t.Errorf("unexpected non-empty sets: unchanged=%d modified=%d deleted=%d",
 			len(cs.Unchanged), len(cs.Modified), len(cs.Deleted))
 	}
@@ -184,96 +184,87 @@ func TestUpdateFile_StoresAnalyzerSignature(t *testing.T) {
 	}
 }
 
-func TestClassifyUnchanged_SignatureInvalidation(t *testing.T) {
+// classifyRun is one classifyUnchanged call on a single cached Go file.
+type classifyRun struct {
+	path      string
+	toAnalyze []fileWork
+	cached    []analyzeResult
+	stats     *ScanStats
+}
+
+// classifyCachedGoFile caches a.go under storedSig, then classifies it as
+// unchanged while the Go analyzer reports currentSig.
+func classifyCachedGoFile(t *testing.T, storedSig, currentSig string) classifyRun {
+	t.Helper()
 	dir := t.TempDir()
-	f1 := writeTestFile(t, dir, "a.go", "package a")
+	run := classifyRun{path: writeTestFile(t, dir, "a.go", "package a"), stats: &ScanStats{}}
 
 	state := NewScanState(dir)
-	if err := state.UpdateFile(f1, "go-v1", nil, nil); err != nil {
+	if err := state.UpdateFile(run.path, storedSig, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 
-	// Simulate analyzer being upgraded: sigByExt now reports "go-v2".
-	sigByExt := map[string]string{".go": "go-v2"}
-	extByPath := map[string]string{f1: ".go"}
-	stats := &ScanStats{}
+	sigByExt := map[string]string{".go": currentSig}
+	extByPath := map[string]string{run.path: ".go"}
+	run.toAnalyze, run.cached = classifyUnchanged(classifyContext{state: state, extByPath: extByPath, sigByExt: sigByExt, stats: run.stats}, []string{run.path})
+	return run
+}
 
-	toAnalyze, cached := classifyUnchanged(classifyContext{state: state, extByPath: extByPath, sigByExt: sigByExt, stats: stats}, []string{f1})
-
-	if len(cached) != 0 {
-		t.Errorf("expected 0 cached results (signature mismatch), got %d", len(cached))
+// requireCacheStats checks the invalidated and cached file counters.
+func requireCacheStats(t *testing.T, stats *ScanStats, invalidated, cached int) {
+	t.Helper()
+	if stats.FilesInvalidated != invalidated {
+		t.Errorf("expected FilesInvalidated=%d, got %d", invalidated, stats.FilesInvalidated)
 	}
-	if len(toAnalyze) != 1 {
-		t.Fatalf("expected 1 file to re-analyze, got %d", len(toAnalyze))
-	}
-	if toAnalyze[0].path != f1 {
-		t.Errorf("expected %s in toAnalyze, got %s", f1, toAnalyze[0].path)
-	}
-	if stats.FilesInvalidated != 1 {
-		t.Errorf("expected FilesInvalidated=1, got %d", stats.FilesInvalidated)
-	}
-	if stats.FilesCached != 0 {
-		t.Errorf("expected FilesCached=0, got %d", stats.FilesCached)
+	if stats.FilesCached != cached {
+		t.Errorf("expected FilesCached=%d, got %d", cached, stats.FilesCached)
 	}
 }
 
+func TestClassifyUnchanged_SignatureInvalidation(t *testing.T) {
+	// Simulate analyzer being upgraded: sigByExt now reports "go-v2".
+	run := classifyCachedGoFile(t, "go-v1", "go-v2")
+
+	if len(run.cached) != 0 {
+		t.Errorf("expected 0 cached results (signature mismatch), got %d", len(run.cached))
+	}
+	if len(run.toAnalyze) != 1 {
+		t.Fatalf("expected 1 file to re-analyze, got %d", len(run.toAnalyze))
+	}
+	if run.toAnalyze[0].path != run.path {
+		t.Errorf("expected %s in toAnalyze, got %s", run.path, run.toAnalyze[0].path)
+	}
+	requireCacheStats(t, run.stats, 1, 0)
+}
+
 func TestClassifyUnchanged_SignatureMatch(t *testing.T) {
-	dir := t.TempDir()
-	f1 := writeTestFile(t, dir, "a.go", "package a")
+	run := classifyCachedGoFile(t, "go-v1", "go-v1")
 
-	state := NewScanState(dir)
-	if err := state.UpdateFile(f1, "go-v1", nil, nil); err != nil {
-		t.Fatal(err)
+	if len(run.toAnalyze) != 0 {
+		t.Errorf("expected 0 files to re-analyze (signature match), got %d", len(run.toAnalyze))
 	}
-
-	sigByExt := map[string]string{".go": "go-v1"}
-	extByPath := map[string]string{f1: ".go"}
-	stats := &ScanStats{}
-
-	toAnalyze, cached := classifyUnchanged(classifyContext{state: state, extByPath: extByPath, sigByExt: sigByExt, stats: stats}, []string{f1})
-
-	if len(toAnalyze) != 0 {
-		t.Errorf("expected 0 files to re-analyze (signature match), got %d", len(toAnalyze))
+	if len(run.cached) != 1 {
+		t.Fatalf("expected 1 cached result, got %d", len(run.cached))
 	}
-	if len(cached) != 1 {
-		t.Fatalf("expected 1 cached result, got %d", len(cached))
+	if run.cached[0].ext != ".go" {
+		t.Errorf("expected cached ext .go, got %q", run.cached[0].ext)
 	}
-	if cached[0].ext != ".go" {
-		t.Errorf("expected cached ext .go, got %q", cached[0].ext)
-	}
-	if stats.FilesCached != 1 {
-		t.Errorf("expected FilesCached=1, got %d", stats.FilesCached)
-	}
-	if stats.FilesInvalidated != 0 {
-		t.Errorf("expected FilesInvalidated=0, got %d", stats.FilesInvalidated)
-	}
+	requireCacheStats(t, run.stats, 0, 1)
 }
 
 func TestClassifyUnchanged_LegacyEntryInvalidates(t *testing.T) {
 	// Pre-v2 state files have empty AnalyzerSignature. Any current analyzer
 	// signature is non-empty, so the mismatch triggers a one-time re-analysis.
-	dir := t.TempDir()
-	f1 := writeTestFile(t, dir, "a.go", "package a")
+	run := classifyCachedGoFile(t, "", "go-v1")
 
-	state := NewScanState(dir)
-	if err := state.UpdateFile(f1, "", nil, nil); err != nil {
-		t.Fatal(err)
+	if len(run.cached) != 0 {
+		t.Errorf("expected legacy entry to invalidate, got %d cached", len(run.cached))
 	}
-
-	sigByExt := map[string]string{".go": "go-v1"}
-	extByPath := map[string]string{f1: ".go"}
-	stats := &ScanStats{}
-
-	toAnalyze, cached := classifyUnchanged(classifyContext{state: state, extByPath: extByPath, sigByExt: sigByExt, stats: stats}, []string{f1})
-
-	if len(cached) != 0 {
-		t.Errorf("expected legacy entry to invalidate, got %d cached", len(cached))
+	if len(run.toAnalyze) != 1 {
+		t.Errorf("expected 1 file to re-analyze, got %d", len(run.toAnalyze))
 	}
-	if len(toAnalyze) != 1 {
-		t.Errorf("expected 1 file to re-analyze, got %d", len(toAnalyze))
-	}
-	if stats.FilesInvalidated != 1 {
-		t.Errorf("expected FilesInvalidated=1, got %d", stats.FilesInvalidated)
+	if run.stats.FilesInvalidated != 1 {
+		t.Errorf("expected FilesInvalidated=1, got %d", run.stats.FilesInvalidated)
 	}
 }
 

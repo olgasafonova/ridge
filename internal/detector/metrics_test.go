@@ -38,48 +38,44 @@ func buildTestGraph() *model.ArchGraph {
 }
 
 func TestInstability_ModelIsStable(t *testing.T) {
-	g := buildTestGraph()
-	m := ComputeMetrics(g)
+	m := ComputeMetrics(buildTestGraph())
 
 	// model has 3 incoming deps (tools, golang, common) and 0 outgoing internal deps.
 	// Instability = 0 / (3+0) = 0.0
-	inst, ok := m.Instability["pkg:model/model"]
-	if !ok {
-		t.Fatal("model missing from instability map")
-	}
-	if inst != 0.0 {
+	if inst := instabilityOf(t, m, "pkg:model/model"); inst != 0.0 {
 		t.Errorf("model instability = %v, want 0.0", inst)
 	}
 }
 
 func TestInstability_MainIsUnstable(t *testing.T) {
-	g := buildTestGraph()
-	m := ComputeMetrics(g)
+	m := ComputeMetrics(buildTestGraph())
 
 	// main has 1 outgoing dep (tools) and 0 incoming → instability = 1.0
-	inst, ok := m.Instability["pkg:main/main"]
-	if !ok {
-		t.Fatal("main missing from instability map")
-	}
-	if inst != 1.0 {
+	if inst := instabilityOf(t, m, "pkg:main/main"); inst != 1.0 {
 		t.Errorf("main instability = %v, want 1.0", inst)
 	}
 }
 
 func TestInstability_ToolsIsMixed(t *testing.T) {
-	g := buildTestGraph()
-	m := ComputeMetrics(g)
+	m := ComputeMetrics(buildTestGraph())
 
 	// tools: 2 outgoing (golang, model), 1 incoming (main)
 	// Instability = 2 / (1+2) ≈ 0.667
-	inst, ok := m.Instability["pkg:tools/tools"]
-	if !ok {
-		t.Fatal("tools missing from instability map")
-	}
+	inst := instabilityOf(t, m, "pkg:tools/tools")
 	want := 2.0 / 3.0
 	if math.Abs(inst-want) > 0.001 {
 		t.Errorf("tools instability = %v, want ~%v", inst, want)
 	}
+}
+
+// instabilityOf returns the instability of id, failing when id is missing.
+func instabilityOf(t *testing.T, m *Metrics, id string) float64 {
+	t.Helper()
+	inst, ok := m.Instability[id]
+	if !ok {
+		t.Fatalf("%s missing from instability map", id)
+	}
+	return inst
 }
 
 func TestMaxDepth_ChainIsTraversed(t *testing.T) {

@@ -94,19 +94,62 @@ func TestDetectBoundaries_UnknownIsAmbiguous(t *testing.T) {
 	}
 }
 
-func TestDetectBoundaries_Monorepo_GoWork(t *testing.T) {
-	dir := t.TempDir()
-	writeFile(t, dir, "go.work", "go 1.22\nuse ./svc-a\nuse ./svc-b\n")
-	writeFile(t, dir, "svc-a/go.mod", "module example.com/svc-a\n")
-	writeFile(t, dir, "svc-b/go.mod", "module example.com/svc-b\n")
-
-	result, err := DetectBoundaries(dir)
-	if err != nil {
-		t.Fatalf("DetectBoundaries failed: %v", err)
+func TestDetectBoundaries_Topology(t *testing.T) {
+	const dockerfile = "FROM golang:1.22\n"
+	tests := []struct {
+		name  string
+		files map[string]string
+		want  model.TopologyType
+	}{
+		{"Monorepo_GoWork", map[string]string{
+			"go.work":      "go 1.22\nuse ./svc-a\nuse ./svc-b\n",
+			"svc-a/go.mod": "module example.com/svc-a\n",
+			"svc-b/go.mod": "module example.com/svc-b\n",
+		}, model.TopologyMonorepo},
+		{"Microservice", map[string]string{
+			"go.mod":             "module example.com/app\n",
+			"svc-a/Dockerfile":   dockerfile,
+			"svc-b/Dockerfile":   dockerfile,
+			"docker-compose.yml": "version: '3'\n",
+		}, model.TopologyMicroservice},
+		{"NxMonorepo", map[string]string{
+			"package.json":          `{"name":"root"}`,
+			"nx.json":               `{}`,
+			"apps/web/package.json": `{"name":"web"}`,
+		}, model.TopologyMonorepo},
+		{"TurborepoMonorepo", map[string]string{
+			"package.json":          `{"name":"root"}`,
+			"turbo.json":            `{"pipeline":{}}`,
+			"apps/web/package.json": `{"name":"web"}`,
+		}, model.TopologyMonorepo},
+		{"RushMonorepo", map[string]string{
+			"package.json":          `{"name":"root"}`,
+			"rush.json":             `{"rushVersion":"5.0.0"}`,
+			"apps/web/package.json": `{"name":"web"}`,
+		}, model.TopologyMonorepo},
+		// 3+ Dockerfiles without orchestration still make a microservice repo.
+		{"MicroserviceWithoutOrchestration", map[string]string{
+			"go.mod":           "module example.com/app\n",
+			"svc-a/Dockerfile": dockerfile,
+			"svc-b/Dockerfile": dockerfile,
+			"svc-c/Dockerfile": dockerfile,
+		}, model.TopologyMicroservice},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for name, content := range tt.files {
+				writeFile(t, dir, name, content)
+			}
 
-	if result.Topology != model.TopologyMonorepo {
-		t.Fatalf("expected monorepo, got %s", result.Topology)
+			result, err := DetectBoundaries(dir)
+			if err != nil {
+				t.Fatalf("DetectBoundaries failed: %v", err)
+			}
+			if result.Topology != tt.want {
+				t.Fatalf("expected %s, got %s", tt.want, result.Topology)
+			}
+		})
 	}
 }
 
@@ -125,23 +168,6 @@ func TestDetectBoundaries_Monorepo_MultipleGoMods(t *testing.T) {
 	}
 	if len(result.Boundaries) < 2 {
 		t.Fatalf("expected at least 2 boundaries, got %d", len(result.Boundaries))
-	}
-}
-
-func TestDetectBoundaries_Microservice(t *testing.T) {
-	dir := t.TempDir()
-	writeFile(t, dir, "go.mod", "module example.com/app\n")
-	writeFile(t, dir, "svc-a/Dockerfile", "FROM golang:1.22\n")
-	writeFile(t, dir, "svc-b/Dockerfile", "FROM golang:1.22\n")
-	writeFile(t, dir, "docker-compose.yml", "version: '3'\n")
-
-	result, err := DetectBoundaries(dir)
-	if err != nil {
-		t.Fatalf("DetectBoundaries failed: %v", err)
-	}
-
-	if result.Topology != model.TopologyMicroservice {
-		t.Fatalf("expected microservice, got %s", result.Topology)
 	}
 }
 
@@ -184,71 +210,6 @@ func TestDetectBoundaries_SkipsGitAndNodeModules(t *testing.T) {
 		if b.Path == "node_modules/pkg" {
 			t.Fatal("should not detect boundaries in node_modules")
 		}
-	}
-}
-
-func TestDetectBoundaries_NxMonorepo(t *testing.T) {
-	dir := t.TempDir()
-	writeFile(t, dir, "package.json", `{"name":"root"}`)
-	writeFile(t, dir, "nx.json", `{}`)
-	writeFile(t, dir, "apps/web/package.json", `{"name":"web"}`)
-
-	result, err := DetectBoundaries(dir)
-	if err != nil {
-		t.Fatalf("DetectBoundaries failed: %v", err)
-	}
-
-	if result.Topology != model.TopologyMonorepo {
-		t.Fatalf("expected monorepo for Nx project, got %s", result.Topology)
-	}
-}
-
-func TestDetectBoundaries_TurborepoMonorepo(t *testing.T) {
-	dir := t.TempDir()
-	writeFile(t, dir, "package.json", `{"name":"root"}`)
-	writeFile(t, dir, "turbo.json", `{"pipeline":{}}`)
-	writeFile(t, dir, "apps/web/package.json", `{"name":"web"}`)
-
-	result, err := DetectBoundaries(dir)
-	if err != nil {
-		t.Fatalf("DetectBoundaries failed: %v", err)
-	}
-
-	if result.Topology != model.TopologyMonorepo {
-		t.Fatalf("expected monorepo for Turborepo project, got %s", result.Topology)
-	}
-}
-
-func TestDetectBoundaries_RushMonorepo(t *testing.T) {
-	dir := t.TempDir()
-	writeFile(t, dir, "package.json", `{"name":"root"}`)
-	writeFile(t, dir, "rush.json", `{"rushVersion":"5.0.0"}`)
-	writeFile(t, dir, "apps/web/package.json", `{"name":"web"}`)
-
-	result, err := DetectBoundaries(dir)
-	if err != nil {
-		t.Fatalf("DetectBoundaries failed: %v", err)
-	}
-
-	if result.Topology != model.TopologyMonorepo {
-		t.Fatalf("expected monorepo for Rush project, got %s", result.Topology)
-	}
-}
-
-func TestDetectBoundaries_MicroserviceWithoutOrchestration(t *testing.T) {
-	dir := t.TempDir()
-	writeFile(t, dir, "go.mod", "module example.com/app\n")
-	writeFile(t, dir, "svc-a/Dockerfile", "FROM golang:1.22\n")
-	writeFile(t, dir, "svc-b/Dockerfile", "FROM golang:1.22\n")
-	writeFile(t, dir, "svc-c/Dockerfile", "FROM golang:1.22\n")
-
-	result, err := DetectBoundaries(dir)
-	if err != nil {
-		t.Fatalf("DetectBoundaries failed: %v", err)
-	}
-
-	if result.Topology != model.TopologyMicroservice {
-		t.Fatalf("expected microservice for 3+ Dockerfiles without orchestration, got %s", result.Topology)
 	}
 }
 

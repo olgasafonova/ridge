@@ -119,36 +119,8 @@ func TestArchRegistry_RoundTrip(t *testing.T) {
 	ctx := context.Background()
 	repo := t.TempDir()
 
-	added, err := h.archRegistryAdd(ctx, ArchRegistryAddArgs{Path: repo, Alias: "myrepo"})
-	if err != nil {
-		t.Fatalf("archRegistryAdd failed: %v", err)
-	}
-	if added.Alias != "myrepo" {
-		t.Errorf("Alias: want myrepo, got %q", added.Alias)
-	}
-	if !filepath.IsAbs(added.Path) {
-		t.Errorf("Path should be absolute, got %q", added.Path)
-	}
-	if !strings.Contains(added.Summary, "myrepo") {
-		t.Errorf("Summary should name the alias, got %q", added.Summary)
-	}
-
-	listed, err := h.archRegistryList(ctx, ArchRegistryListArgs{})
-	if err != nil {
-		t.Fatalf("archRegistryList failed: %v", err)
-	}
-	if len(listed.Repos) != 1 {
-		t.Fatalf("Repos: want 1 entry after add, got %d", len(listed.Repos))
-	}
-	if listed.Repos[0].Alias != "myrepo" {
-		t.Errorf("listed alias: want myrepo, got %q", listed.Repos[0].Alias)
-	}
-	if listed.Repos[0].Stale {
-		t.Error("the registered path exists, so Stale should be false")
-	}
-	if !strings.Contains(listed.Summary, "1 repos") {
-		t.Errorf("Summary should carry the count, got %q", listed.Summary)
-	}
+	checkRegistryAdd(t, h, repo)
+	checkRegistryListsOne(t, h)
 
 	if _, err := h.archRegistryAdd(ctx, ArchRegistryAddArgs{Path: repo, Alias: "myrepo"}); err == nil {
 		t.Error("expected an error when re-adding an alias that is already taken")
@@ -162,13 +134,56 @@ func TestArchRegistry_RoundTrip(t *testing.T) {
 		t.Errorf("unexpected remove result: %+v", removed)
 	}
 
-	listed, err = h.archRegistryList(ctx, ArchRegistryListArgs{})
-	if err != nil {
-		t.Fatalf("archRegistryList after remove failed: %v", err)
-	}
-	if len(listed.Repos) != 0 {
+	if listed := mustListRegistry(t, h, "after remove"); len(listed.Repos) != 0 {
 		t.Errorf("Repos: want 0 entries after remove, got %d", len(listed.Repos))
 	}
+}
+
+// checkRegistryAdd registers repo as myrepo and checks the add result.
+func checkRegistryAdd(t *testing.T, h *HandlerRegistry, repo string) {
+	t.Helper()
+	added, err := h.archRegistryAdd(context.Background(), ArchRegistryAddArgs{Path: repo, Alias: "myrepo"})
+	if err != nil {
+		t.Fatalf("archRegistryAdd failed: %v", err)
+	}
+	if added.Alias != "myrepo" {
+		t.Errorf("Alias: want myrepo, got %q", added.Alias)
+	}
+	if !filepath.IsAbs(added.Path) {
+		t.Errorf("Path should be absolute, got %q", added.Path)
+	}
+	if !strings.Contains(added.Summary, "myrepo") {
+		t.Errorf("Summary should name the alias, got %q", added.Summary)
+	}
+}
+
+// checkRegistryListsOne checks the list holds only myrepo, not stale.
+func checkRegistryListsOne(t *testing.T, h *HandlerRegistry) {
+	t.Helper()
+	listed := mustListRegistry(t, h, "")
+	if len(listed.Repos) != 1 {
+		t.Fatalf("Repos: want 1 entry after add, got %d", len(listed.Repos))
+	}
+	if listed.Repos[0].Alias != "myrepo" {
+		t.Errorf("listed alias: want myrepo, got %q", listed.Repos[0].Alias)
+	}
+	if listed.Repos[0].Stale {
+		t.Error("the registered path exists, so Stale should be false")
+	}
+	if !strings.Contains(listed.Summary, "1 repos") {
+		t.Errorf("Summary should carry the count, got %q", listed.Summary)
+	}
+}
+
+// mustListRegistry lists the registry and fails on an error; when names the
+// step for the failure message.
+func mustListRegistry(t *testing.T, h *HandlerRegistry, when string) *ArchRegistryListResult {
+	t.Helper()
+	listed, err := h.archRegistryList(context.Background(), ArchRegistryListArgs{})
+	if err != nil {
+		t.Fatalf("archRegistryList %s failed: %v", when, err)
+	}
+	return listed
 }
 
 // TestArchRegistryAdd_DefaultsAliasToBasename pins the documented default:

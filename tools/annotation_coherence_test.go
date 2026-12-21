@@ -3,6 +3,8 @@ package tools
 import (
 	"context"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // TestAnnotationCoherence guards against a read-only tool also declaring
@@ -60,41 +62,7 @@ func TestEmittedAnnotations(t *testing.T) {
 
 	seenWrite := map[string]bool{}
 	for _, tool := range res.Tools {
-		a := tool.Annotations
-		if a == nil {
-			t.Errorf("%s: no annotations emitted", tool.Name)
-			continue
-		}
-		if a.Title == "" {
-			t.Errorf("%s: title not emitted", tool.Name)
-		}
-		if a.OpenWorldHint == nil {
-			t.Errorf("%s: openWorldHint omitted (spec default is true); want explicit false", tool.Name)
-		} else if *a.OpenWorldHint {
-			t.Errorf("%s: openWorldHint = true, want false (local files and git only)", tool.Name)
-		}
-
-		if a.ReadOnlyHint {
-			if a.DestructiveHint != nil {
-				t.Errorf("%s: read-only tool emits destructiveHint=%v; omit it", tool.Name, *a.DestructiveHint)
-			}
-			continue
-		}
-
-		want, ok := writeToolAnnotations[tool.Name]
-		if !ok {
-			t.Errorf("%s: non-read-only tool missing from writeToolAnnotations; pin its destructive and idempotent values", tool.Name)
-			continue
-		}
-		seenWrite[tool.Name] = true
-		if a.DestructiveHint == nil {
-			t.Errorf("%s: destructiveHint omitted (spec default is true); want explicit %v", tool.Name, want.destructive)
-		} else if *a.DestructiveHint != want.destructive {
-			t.Errorf("%s: destructiveHint = %v, want %v", tool.Name, *a.DestructiveHint, want.destructive)
-		}
-		if a.IdempotentHint != want.idempotent {
-			t.Errorf("%s: idempotentHint = %v, want %v", tool.Name, a.IdempotentHint, want.idempotent)
-		}
+		seenWrite[tool.Name] = checkToolAnnotations(t, tool)
 	}
 
 	for name := range writeToolAnnotations {
@@ -102,4 +70,58 @@ func TestEmittedAnnotations(t *testing.T) {
 			t.Errorf("%s: listed in writeToolAnnotations but not registered as a non-read-only tool", name)
 		}
 	}
+}
+
+// checkToolAnnotations checks one listed tool's annotations and reports
+// whether it is a write tool found in writeToolAnnotations.
+func checkToolAnnotations(t *testing.T, tool *mcp.Tool) bool {
+	t.Helper()
+	if tool.Annotations == nil {
+		t.Errorf("%s: no annotations emitted", tool.Name)
+		return false
+	}
+	checkLocalOnlyAnnotations(t, tool.Name, tool.Annotations)
+	return checkWriteAnnotations(t, tool.Name, tool.Annotations)
+}
+
+// checkLocalOnlyAnnotations checks what every tool must send: a title and an
+// explicit openWorldHint=false.
+func checkLocalOnlyAnnotations(t *testing.T, name string, a *mcp.ToolAnnotations) {
+	t.Helper()
+	if a.Title == "" {
+		t.Errorf("%s: title not emitted", name)
+	}
+	if a.OpenWorldHint == nil {
+		t.Errorf("%s: openWorldHint omitted (spec default is true); want explicit false", name)
+	} else if *a.OpenWorldHint {
+		t.Errorf("%s: openWorldHint = true, want false (local files and git only)", name)
+	}
+}
+
+// checkWriteAnnotations checks the destructive and idempotent hints: absent
+// destructiveHint on a read-only tool, the pinned values on a write tool. It
+// reports whether the tool is a write tool found in writeToolAnnotations.
+func checkWriteAnnotations(t *testing.T, name string, a *mcp.ToolAnnotations) bool {
+	t.Helper()
+	if a.ReadOnlyHint {
+		if a.DestructiveHint != nil {
+			t.Errorf("%s: read-only tool emits destructiveHint=%v; omit it", name, *a.DestructiveHint)
+		}
+		return false
+	}
+
+	want, ok := writeToolAnnotations[name]
+	if !ok {
+		t.Errorf("%s: non-read-only tool missing from writeToolAnnotations; pin its destructive and idempotent values", name)
+		return false
+	}
+	if a.DestructiveHint == nil {
+		t.Errorf("%s: destructiveHint omitted (spec default is true); want explicit %v", name, want.destructive)
+	} else if *a.DestructiveHint != want.destructive {
+		t.Errorf("%s: destructiveHint = %v, want %v", name, *a.DestructiveHint, want.destructive)
+	}
+	if a.IdempotentHint != want.idempotent {
+		t.Errorf("%s: idempotentHint = %v, want %v", name, a.IdempotentHint, want.idempotent)
+	}
+	return true
 }

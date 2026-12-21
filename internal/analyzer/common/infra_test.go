@@ -48,29 +48,30 @@ func TestClassifyImport_NoMatch(t *testing.T) {
 	}
 }
 
-func TestMatchesAny_TSStyle(t *testing.T) {
-	patterns := []string{"pg", "prisma"}
-	if !MatchesAny("pg", patterns, "/") {
-		t.Fatal("expected exact match")
+func TestMatchesAny(t *testing.T) {
+	tests := []struct {
+		name      string
+		patterns  []string
+		sep       string
+		exact     string // must match: equals a pattern
+		prefixed  string // must match: a pattern plus sep plus more
+		lookalike string // must not match: a pattern with extra characters, no sep
+	}{
+		{"TSStyle", []string{"pg", "prisma"}, "/", "pg", "pg/pool", "pgx"},
+		{"PythonStyle", []string{"sqlalchemy", "django.db"}, ".", "sqlalchemy", "sqlalchemy.orm", "sqlalchemyx"},
 	}
-	if !MatchesAny("pg/pool", patterns, "/") {
-		t.Fatal("expected prefix match with /")
-	}
-	if MatchesAny("pgx", patterns, "/") {
-		t.Fatal("pgx should not match pg")
-	}
-}
-
-func TestMatchesAny_PythonStyle(t *testing.T) {
-	patterns := []string{"sqlalchemy", "django.db"}
-	if !MatchesAny("sqlalchemy", patterns, ".") {
-		t.Fatal("expected exact match")
-	}
-	if !MatchesAny("sqlalchemy.orm", patterns, ".") {
-		t.Fatal("expected prefix match with .")
-	}
-	if MatchesAny("sqlalchemyx", patterns, ".") {
-		t.Fatal("sqlalchemyx should not match sqlalchemy")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if !MatchesAny(tt.exact, tt.patterns, tt.sep) {
+				t.Fatal("expected exact match")
+			}
+			if !MatchesAny(tt.prefixed, tt.patterns, tt.sep) {
+				t.Fatalf("expected prefix match with %s", tt.sep)
+			}
+			if MatchesAny(tt.lookalike, tt.patterns, tt.sep) {
+				t.Fatalf("%s should not match %s", tt.lookalike, tt.exact)
+			}
+		})
 	}
 }
 

@@ -338,7 +338,7 @@ func TestParseHex(t *testing.T) {
 			t.Errorf("parseHex(%q): ok=%v, want %v", tt.input, ok, tt.ok)
 			continue
 		}
-		if ok && (r != tt.r || g != tt.g || b != tt.b) {
+		if got, want := [3]uint8{r, g, b}, [3]uint8{tt.r, tt.g, tt.b}; ok && got != want {
 			t.Errorf("parseHex(%q) = (%d,%d,%d), want (%d,%d,%d)",
 				tt.input, r, g, b, tt.r, tt.g, tt.b)
 		}

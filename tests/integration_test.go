@@ -168,13 +168,17 @@ func TestScanLocalTSRepos(t *testing.T) {
 // Tier 4: Cloned open-source TypeScript repos
 // ---------------------------------------------------------------------------
 
+// clonedTSRepo is an open-source TypeScript repo cloned for a scan, with the
+// node types the scan must find.
+type clonedTSRepo struct {
+	name     string
+	cloneURL string
+	wantDB   bool
+	wantEP   bool
+}
+
 func TestScanClonedTSRepos(t *testing.T) {
-	repos := []struct {
-		name     string
-		cloneURL string
-		wantDB   bool
-		wantEP   bool
-	}{
+	repos := []clonedTSRepo{
 		{
 			name:     "express-mongoose-boilerplate",
 			cloneURL: "https://github.com/saisilinus/node-express-mongoose-typescript-boilerplate",
@@ -193,41 +197,53 @@ func TestScanClonedTSRepos(t *testing.T) {
 
 	for _, repo := range repos {
 		t.Run(repo.name, func(t *testing.T) {
-			// Clone to temp directory
-			tmpDir := t.TempDir()
-			cloneDir := filepath.Join(tmpDir, repo.name)
-
-			t.Logf("Cloning %s ...", repo.cloneURL)
-			if err := gitCloneShallow(cloneDir, repo.cloneURL); err != nil {
-				t.Skipf("clone failed (network?): %v", err)
-			}
-
-			graph, err := s.Scan(cloneDir)
-			if err != nil {
-				t.Fatalf("scan failed: %v", err)
-			}
-
-			modules := graph.NodesByType(model.NodeModule)
-			dbs := graph.NodesByType(model.NodeDatabase)
-			endpoints := graph.NodesByType(model.NodeEndpoint)
-
-			t.Logf("%s: %d nodes (%d modules, %d DBs, %d endpoints), %d edges",
-				repo.name, graph.NodeCount(), len(modules), len(dbs), len(endpoints), graph.EdgeCount())
-
-			if len(modules) == 0 {
-				t.Fatal("expected at least 1 module node")
-			}
-			if repo.wantDB && len(dbs) == 0 {
-				t.Error("expected database node but found none")
-			}
-			if repo.wantEP && len(endpoints) == 0 {
-				t.Error("expected endpoint nodes but found none")
-			}
+			graph := cloneAndScan(t, s, repo)
+			checkClonedTSGraph(t, graph, repo)
 
 			// Verify render doesn't panic
 			render.Mermaid(graph, render.DefaultOptions())
 			render.PlantUML(graph, render.Options{ViewLevel: render.ViewComponent})
 		})
+	}
+}
+
+// cloneAndScan clones repo into a temp folder and scans it, skipping the
+// test when the clone fails.
+func cloneAndScan(t *testing.T, s *scanner.Scanner, repo clonedTSRepo) *model.ArchGraph {
+	t.Helper()
+	cloneDir := filepath.Join(t.TempDir(), repo.name)
+
+	t.Logf("Cloning %s ...", repo.cloneURL)
+	if err := gitCloneShallow(cloneDir, repo.cloneURL); err != nil {
+		t.Skipf("clone failed (network?): %v", err)
+	}
+
+	graph, err := s.Scan(cloneDir)
+	if err != nil {
+		t.Fatalf("scan failed: %v", err)
+	}
+	return graph
+}
+
+// checkClonedTSGraph logs the node counts and checks the scan found modules,
+// and databases and endpoints where the repo has them.
+func checkClonedTSGraph(t *testing.T, graph *model.ArchGraph, repo clonedTSRepo) {
+	t.Helper()
+	modules := graph.NodesByType(model.NodeModule)
+	dbs := graph.NodesByType(model.NodeDatabase)
+	endpoints := graph.NodesByType(model.NodeEndpoint)
+
+	t.Logf("%s: %d nodes (%d modules, %d DBs, %d endpoints), %d edges",
+		repo.name, graph.NodeCount(), len(modules), len(dbs), len(endpoints), graph.EdgeCount())
+
+	if len(modules) == 0 {
+		t.Fatal("expected at least 1 module node")
+	}
+	if repo.wantDB && len(dbs) == 0 {
+		t.Error("expected database node but found none")
+	}
+	if repo.wantEP && len(endpoints) == 0 {
+		t.Error("expected endpoint nodes but found none")
 	}
 }
 

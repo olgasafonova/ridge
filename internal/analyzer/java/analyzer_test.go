@@ -192,14 +192,8 @@ func TestAnalyzeRooted_SameNamedFilesGetOwnIDs(t *testing.T) {
 	orders := writeJavaAt(t, root, "orders/src/main/java/com/acme/web/Controller.java", sameNameController)
 	a := New()
 
-	bNodes, bEdges, err := a.AnalyzeRooted(root, billing)
-	if err != nil {
-		t.Fatalf("AnalyzeRooted billing: %v", err)
-	}
-	oNodes, _, err := a.AnalyzeRooted(root, orders)
-	if err != nil {
-		t.Fatalf("AnalyzeRooted orders: %v", err)
-	}
+	bNodes, bEdges := mustAnalyzeRooted(t, a, root, billing)
+	oNodes, _ := mustAnalyzeRooted(t, a, root, orders)
 
 	const bMod = "mod:billing/src/main/java/com/acme/web/Controller"
 	const oMod = "mod:orders/src/main/java/com/acme/web/Controller"
@@ -215,9 +209,25 @@ func TestAnalyzeRooted_SameNamedFilesGetOwnIDs(t *testing.T) {
 	if findNodeByID(bNodes, bEp) == nil || findNodeByID(oNodes, oEp) == nil {
 		t.Fatalf("endpoint IDs: got %v and %v", nodeIDs(bNodes), nodeIDs(oNodes))
 	}
-	for _, e := range bEdges {
-		if e.Source != bMod {
-			t.Fatalf("edge source %q, want %q", e.Source, bMod)
+	requireEdgeSources(t, bEdges, bMod)
+}
+
+// mustAnalyzeRooted runs AnalyzeRooted and fails the test on an error.
+func mustAnalyzeRooted(t *testing.T, a *Analyzer, root, path string) ([]*model.Node, []*model.Edge) {
+	t.Helper()
+	nodes, edges, err := a.AnalyzeRooted(root, path)
+	if err != nil {
+		t.Fatalf("AnalyzeRooted %s: %v", path, err)
+	}
+	return nodes, edges
+}
+
+// requireEdgeSources fails when any edge starts somewhere other than source.
+func requireEdgeSources(t *testing.T, edges []*model.Edge, source string) {
+	t.Helper()
+	for _, e := range edges {
+		if e.Source != source {
+			t.Fatalf("edge source %q, want %q", e.Source, source)
 		}
 	}
 }
@@ -248,7 +258,10 @@ func TestAnalyzeRooted_OversizedFileKeepsRootedID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AnalyzeRooted: %v", err)
 	}
-	if len(nodes) != 1 || nodes[0].ID != "mod:gen/Huge" || nodes[0].Properties["skipped"] != "size" {
+	if len(nodes) != 1 {
+		t.Fatalf("got %v", nodes)
+	}
+	if mod := nodes[0]; mod.ID != "mod:gen/Huge" || mod.Properties["skipped"] != "size" {
 		t.Fatalf("got %v", nodes)
 	}
 }

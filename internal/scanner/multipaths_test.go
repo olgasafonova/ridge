@@ -101,39 +101,55 @@ var _ = http.NewRequest
 
 	s := scanner.New(testLogger(), golang.New())
 
-	resultA, err := s.ScanWithOptions(context.Background(), dirA, scanner.DefaultScanOptions())
-	if err != nil {
-		t.Fatalf("scan A failed: %v", err)
-	}
-	resultB, err := s.ScanWithOptions(context.Background(), dirB, scanner.DefaultScanOptions())
-	if err != nil {
-		t.Fatalf("scan B failed: %v", err)
-	}
+	resultA := scanDefault(t, s, dirA)
+	resultB := scanDefault(t, s, dirB)
 
 	// Collect Source values before merge to assert on.
-	sourcesByName := map[string]string{}
-	for _, n := range resultA.Graph.Nodes() {
-		sourcesByName[n.Name] = n.Source
-	}
-	for _, n := range resultB.Graph.Nodes() {
-		sourcesByName[n.Name] = n.Source
-	}
+	sourcesByName := nodeSourcesByName(resultA.Graph, resultB.Graph)
 
 	resultA.Graph.Merge(resultB.Graph)
 
 	// After merge, each node must still carry its original Source.
 	for _, n := range resultA.Graph.Nodes() {
-		expected, ok := sourcesByName[n.Name]
-		if !ok {
-			// node may have been added by merge; Source must still be non-empty.
-			if n.Source == "" {
-				t.Errorf("merged node %q has empty Source", n.ID)
-			}
-			continue
+		checkMergedSource(t, n, sourcesByName)
+	}
+}
+
+// scanDefault scans dir with the default options and fails on an error.
+func scanDefault(t *testing.T, s *scanner.Scanner, dir string) *scanner.ScanResult {
+	t.Helper()
+	res, err := s.ScanWithOptions(context.Background(), dir, scanner.DefaultScanOptions())
+	if err != nil {
+		t.Fatalf("scan %s failed: %v", dir, err)
+	}
+	return res
+}
+
+// nodeSourcesByName maps each node name in graphs to its Source.
+func nodeSourcesByName(graphs ...*model.ArchGraph) map[string]string {
+	out := map[string]string{}
+	for _, g := range graphs {
+		for _, n := range g.Nodes() {
+			out[n.Name] = n.Source
 		}
-		if n.Source != expected {
-			t.Errorf("node %q Source = %q; want %q", n.Name, n.Source, expected)
+	}
+	return out
+}
+
+// checkMergedSource reports a merged node whose Source changed, or a node the
+// merge added with no Source.
+func checkMergedSource(t *testing.T, n *model.Node, sourcesByName map[string]string) {
+	t.Helper()
+	expected, ok := sourcesByName[n.Name]
+	if !ok {
+		// node may have been added by merge; Source must still be non-empty.
+		if n.Source == "" {
+			t.Errorf("merged node %q has empty Source", n.ID)
 		}
+		return
+	}
+	if n.Source != expected {
+		t.Errorf("node %q Source = %q; want %q", n.Name, n.Source, expected)
 	}
 }
 

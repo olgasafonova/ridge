@@ -36,25 +36,22 @@ func TestExplainArchitecture_DetectsSharedDB(t *testing.T) {
 
 	exp := ExplainArchitecture(graph, nil)
 
-	foundSharedDB := false
-	for _, p := range exp.Patterns {
-		if strings.Contains(p, "Shared database") {
-			foundSharedDB = true
-		}
-	}
-	if !foundSharedDB {
+	if !anyContains(exp.Patterns, "Shared database") {
 		t.Fatalf("expected shared database pattern, got patterns: %v", exp.Patterns)
 	}
-
-	foundRisk := false
-	for _, r := range exp.Risks {
-		if strings.Contains(r, "Single database") {
-			foundRisk = true
-		}
-	}
-	if !foundRisk {
+	if !anyContains(exp.Risks, "Single database") {
 		t.Fatalf("expected shared database risk, got risks: %v", exp.Risks)
 	}
+}
+
+// anyContains reports whether any of items contains sub.
+func anyContains(items []string, sub string) bool {
+	for _, item := range items {
+		if strings.Contains(item, sub) {
+			return true
+		}
+	}
+	return false
 }
 
 func TestExplainArchitecture_DetectsEventDriven(t *testing.T) {

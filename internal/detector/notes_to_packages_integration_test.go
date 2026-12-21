@@ -26,24 +26,14 @@ func TestLinkNotesToPackages_ThisRepo(t *testing.T) {
 		t.Skip("could not locate project root (no go.mod found)")
 	}
 
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	s := scanner.New(logger, golang.New(), markdown.New())
+	graph := scanThisRepo(t, root)
 
-	res, err := s.ScanWithOptions(context.Background(), root, scanner.ScanOptions{
-		Timeout:  60 * time.Second,
-		SkipDirs: []string{".git", ".beads", "node_modules", "vendor"},
-	})
-	if err != nil {
-		t.Fatalf("scan: %v", err)
-	}
-
-	added := detector.LinkNotesToPackages(res.Graph)
+	added := detector.LinkNotesToPackages(graph)
 	t.Logf("cross-substrate edges added: %d", added)
 
-	for _, e := range res.Graph.Edges() {
-		if e.Label == "documents" {
-			t.Logf("  %s -> %s (confidence %.2f)", e.Source, e.Target, e.Confidence)
-		}
+	documents := documentsEdges(graph)
+	for _, e := range documents {
+		t.Logf("  %s -> %s (confidence %.2f)", e.Source, e.Target, e.Confidence)
 	}
 
 	// Validate the spike actually finds something. This repo's CLAUDE.md
@@ -54,19 +44,51 @@ func TestLinkNotesToPackages_ThisRepo(t *testing.T) {
 	}
 
 	// Sanity check: at least one edge should target an internal/ Go package.
-	var foundInternal bool
-	for _, e := range res.Graph.Edges() {
-		if e.Label == "documents" {
-			target := lookupNode(res.Graph, e.Target)
-			if target != nil && target.Type == model.NodePackage && containsPath(target.Path, "internal") {
-				foundInternal = true
-				break
-			}
-		}
-	}
-	if !foundInternal {
+	if !anyTargetsInternalPackage(graph, documents) {
 		t.Errorf("no Note→internal/* package edge found; CLAUDE.md should produce several")
 	}
+}
+
+// scanThisRepo scans root with the Go and markdown analyzers.
+func scanThisRepo(t *testing.T, root string) *model.ArchGraph {
+	t.Helper()
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	s := scanner.New(logger, golang.New(), markdown.New())
+
+	res, err := s.ScanWithOptions(context.Background(), root, scanner.ScanOptions{
+		Timeout:  60 * time.Second,
+		SkipDirs: []string{".git", ".beads", "node_modules", "vendor"},
+	})
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	return res.Graph
+}
+
+// documentsEdges returns the note-to-package edges LinkNotesToPackages adds.
+func documentsEdges(g *model.ArchGraph) []*model.Edge {
+	var out []*model.Edge
+	for _, e := range g.Edges() {
+		if e.Label == "documents" {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// anyTargetsInternalPackage reports whether one of edges points at a Go
+// package below an internal/ folder.
+func anyTargetsInternalPackage(g *model.ArchGraph, edges []*model.Edge) bool {
+	for _, e := range edges {
+		target := lookupNode(g, e.Target)
+		if target == nil || target.Type != model.NodePackage {
+			continue
+		}
+		if containsPath(target.Path, "internal") {
+			return true
+		}
+	}
+	return false
 }
 
 func projectRoot(t *testing.T) string {

@@ -40,17 +40,29 @@ func TestResolvedEdges_AmbiguousTargetsResolveTheSameWayEveryRun(t *testing.T) {
 		"wikilink:work/plan":                     "note:work/plan",         // names the whole path
 	}
 	for run := 0; run < 50; run++ {
-		got := make(map[string]string)
-		for _, e := range build().ResolvedEdges() {
-			got[e.Label] = e.Target
-		}
-		if len(got) != len(want) {
-			t.Fatalf("run %d: resolved %v, want %v", run, got, want)
-		}
-		for label, target := range want {
-			if got[label] != target {
-				t.Fatalf("run %d: %s resolved to %q, want %q", run, label, got[label], target)
-			}
+		requireResolvedTargets(t, run, resolvedByLabel(build()), want)
+	}
+}
+
+// resolvedByLabel maps each resolved edge's label to its target.
+func resolvedByLabel(g *ArchGraph) map[string]string {
+	got := make(map[string]string)
+	for _, e := range g.ResolvedEdges() {
+		got[e.Label] = e.Target
+	}
+	return got
+}
+
+// requireResolvedTargets fails unless got holds exactly the want
+// label-to-target map.
+func requireResolvedTargets(t *testing.T, run int, got, want map[string]string) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("run %d: resolved %v, want %v", run, got, want)
+	}
+	for label, target := range want {
+		if got[label] != target {
+			t.Fatalf("run %d: %s resolved to %q, want %q", run, label, got[label], target)
 		}
 	}
 }

@@ -62,31 +62,47 @@ func TestGroupByFolder(t *testing.T) {
 		"endpoint:anything else": "",
 	}
 	for id, name := range wantNodes {
-		n := grouped.GetNode(id)
-		switch {
-		case name == "" && n != nil:
-			t.Errorf("node %q should have been folded away", id)
-		case name != "" && n == nil:
-			t.Errorf("missing node %q", id)
-		case name != "" && n.Name != name:
-			t.Errorf("node %q name = %q, want %q", id, n.Name, name)
-		}
+		checkGroupedNode(t, grouped, id, name)
 	}
 	if got := grouped.NodeCount(); got != 6 {
 		t.Errorf("node count = %d, want 6", got)
 	}
 
-	wantEdges := map[string]string{
+	requireEdgeLabels(t, edgeLabels(grouped), map[string]string{
 		"dir:src/routes/api -> dir:src/lib/server": "2 imports",
 		"dir:src/lib/server -> dir:src/lib":        "1 import",
 		"dir:src/routes -> dir:src/routes/api":     "1 call", // fetch resolved to the endpoint, then to its folder
 		"dir:src/lib/server -> infra:database":     "1 read write",
+	})
+}
+
+// checkGroupedNode reports when node id is not named name; an empty name
+// means the node must have been folded away.
+func checkGroupedNode(t *testing.T, grouped *model.ArchGraph, id, name string) {
+	t.Helper()
+	n := grouped.GetNode(id)
+	if name == "" {
+		if n != nil {
+			t.Errorf("node %q should have been folded away", id)
+		}
+		return
 	}
-	got := edgeLabels(grouped)
-	if len(got) != len(wantEdges) {
-		t.Errorf("edges = %v, want %v", got, wantEdges)
+	if n == nil {
+		t.Errorf("missing node %q", id)
+		return
 	}
-	for k, label := range wantEdges {
+	if n.Name != name {
+		t.Errorf("node %q name = %q, want %q", id, n.Name, name)
+	}
+}
+
+// requireEdgeLabels reports unless got holds exactly the want edge-to-label map.
+func requireEdgeLabels(t *testing.T, got, want map[string]string) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Errorf("edges = %v, want %v", got, want)
+	}
+	for k, label := range want {
 		if got[k] != label {
 			t.Errorf("edge %s label = %q, want %q", k, got[k], label)
 		}

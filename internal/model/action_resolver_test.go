@@ -9,9 +9,17 @@ func moduleNode(id, folder string) *Node {
 	return &Node{ID: id, Type: NodeModule, Path: folder}
 }
 
-func actionNode(id, file, route, name string) *Node {
-	return &Node{ID: id, Type: NodeEndpoint, Path: file, Properties: map[string]string{
-		"method": "post", "route": route, "action": name,
+// pageAction is one SvelteKit form action as its endpoint node records it.
+type pageAction struct {
+	id    string // node ID
+	file  string // the +page.server file that declares it
+	route string
+	name  string
+}
+
+func actionNode(action pageAction) *Node {
+	return &Node{ID: action.id, Type: NodeEndpoint, Path: action.file, Properties: map[string]string{
+		"method": "post", "route": action.route, "action": action.name,
 	}}
 }
 
@@ -19,12 +27,12 @@ func importEdge(from, to string, props map[string]string) *Edge {
 	return &Edge{Source: from, Target: to, Type: EdgeDependency, Properties: props}
 }
 
-// resolvedTargets returns the sorted targets of the resolved edges that
-// leave source with the given label.
-func resolvedTargets(g *ArchGraph, source, label string) []string {
+// formTargets returns the sorted targets of the resolved "form" edges that
+// leave source.
+func formTargets(g *ArchGraph, source string) []string {
 	var out []string
 	for _, e := range g.ResolvedEdges() {
-		if e.Source == source && e.Label == label {
+		if e.Source == source && e.Label == "form" {
 			out = append(out, e.Target)
 		}
 	}
@@ -64,9 +72,9 @@ func formGraph() *ArchGraph {
 	g.AddNode(moduleNode("mod:lib/index", "/app/lib"))
 	g.AddNode(moduleNode("mod:routes/cases/[id]/+page.svelte", "/app/routes/cases/[id]"))
 	g.AddNode(moduleNode("mod:routes/cases/+page.svelte", "/app/routes/cases"))
-	g.AddNode(actionNode("endpoint:case:assign", "/app/routes/cases/[id]/+page.server.ts", "/cases/[id]", "assign"))
-	g.AddNode(actionNode("endpoint:list:assign", "/app/routes/cases/+page.server.ts", "/cases", "assign"))
-	g.AddNode(actionNode("endpoint:list:review", "/app/routes/cases/+page.server.ts", "/cases", "review"))
+	g.AddNode(actionNode(pageAction{"endpoint:case:assign", "/app/routes/cases/[id]/+page.server.ts", "/cases/[id]", "assign"}))
+	g.AddNode(actionNode(pageAction{"endpoint:list:assign", "/app/routes/cases/+page.server.ts", "/cases", "assign"}))
+	g.AddNode(actionNode(pageAction{"endpoint:list:review", "/app/routes/cases/+page.server.ts", "/cases", "review"}))
 
 	g.AddEdge(importEdge("mod:lib/components/index", "mod:lib/Bar.svelte", map[string]string{EdgeReexportedNames: "default=Bar"}))
 	g.AddEdge(importEdge("mod:lib/components/index", "mod:lib/Other.svelte", map[string]string{EdgeReexportedNames: "default=Other"}))
@@ -83,7 +91,7 @@ func TestResolvedEdges_FormActionFollowsNamedImports(t *testing.T) {
 	g := formGraph()
 	g.AddEdge(&Edge{Source: "mod:lib/Bar.svelte", Target: ActionTarget("", "assign"), Type: EdgeAPICall, Label: "form"})
 
-	got := resolvedTargets(g, "mod:lib/Bar.svelte", "form")
+	got := formTargets(g, "mod:lib/Bar.svelte")
 	if !equalStrings(got, []string{"endpoint:case:assign"}) {
 		t.Fatalf("got %v; the list page shares the barrel but does not import Bar", got)
 	}
@@ -93,7 +101,7 @@ func TestResolvedEdges_FormActionOnEveryRenderingPage(t *testing.T) {
 	g := formGraph()
 	g.AddEdge(&Edge{Source: "mod:lib/Other.svelte", Target: ActionTarget("", "assign"), Type: EdgeAPICall, Label: "form"})
 
-	got := resolvedTargets(g, "mod:lib/Other.svelte", "form")
+	got := formTargets(g, "mod:lib/Other.svelte")
 	if !equalStrings(got, []string{"endpoint:case:assign", "endpoint:list:assign"}) {
 		t.Fatalf("got %v; both pages import Other", got)
 	}
@@ -119,7 +127,7 @@ func TestResolvedEdges_FormActionCases(t *testing.T) {
 			g := formGraph()
 			g.AddNode(moduleNode("mod:lib/Lonely.svelte", "/app/lib"))
 			g.AddEdge(&Edge{Source: tt.source, Target: tt.target, Type: EdgeAPICall, Label: "form"})
-			if got := resolvedTargets(g, tt.source, "form"); !equalStrings(got, tt.want) {
+			if got := formTargets(g, tt.source); !equalStrings(got, tt.want) {
 				t.Fatalf("got %v, want %v", got, tt.want)
 			}
 		})
@@ -130,15 +138,15 @@ func TestResolvedEdges_FormActionCases(t *testing.T) {
 // page that renders it.
 func TestResolvedEdges_DefaultFormAction(t *testing.T) {
 	g := formGraph()
-	g.AddNode(actionNode("endpoint:case:default", "/app/routes/cases/[id]/+page.server.ts", "/cases/[id]", "default"))
+	g.AddNode(actionNode(pageAction{"endpoint:case:default", "/app/routes/cases/[id]/+page.server.ts", "/cases/[id]", "default"}))
 	g.AddEdge(&Edge{Source: "mod:lib/Bar.svelte", Target: ActionTarget("", "default"), Type: EdgeAPICall, Label: "form"})
 	g.AddEdge(&Edge{Source: "mod:lib/Other.svelte", Target: ActionTarget("", "default"), Type: EdgeAPICall, Label: "form"})
 
-	if got := resolvedTargets(g, "mod:lib/Bar.svelte", "form"); !equalStrings(got, []string{"endpoint:case:default"}) {
+	if got := formTargets(g, "mod:lib/Bar.svelte"); !equalStrings(got, []string{"endpoint:case:default"}) {
 		t.Errorf("Bar: got %v", got)
 	}
 	// The list page renders Other too but declares no default action.
-	if got := resolvedTargets(g, "mod:lib/Other.svelte", "form"); !equalStrings(got, []string{"endpoint:case:default"}) {
+	if got := formTargets(g, "mod:lib/Other.svelte"); !equalStrings(got, []string{"endpoint:case:default"}) {
 		t.Errorf("Other: got %v", got)
 	}
 }
@@ -148,11 +156,11 @@ func TestResolvedEdges_FormActionThroughUntrackedImport(t *testing.T) {
 	g := NewGraph("/app")
 	g.AddNode(moduleNode("mod:lib/Bar.svelte", "/app/lib"))
 	g.AddNode(moduleNode("mod:routes/+page.svelte", "/app/routes"))
-	g.AddNode(actionNode("endpoint:home:save", "/app/routes/+page.server.ts", "/", "save"))
+	g.AddNode(actionNode(pageAction{"endpoint:home:save", "/app/routes/+page.server.ts", "/", "save"}))
 	g.AddEdge(importEdge("mod:routes/+page.svelte", "mod:lib/Bar.svelte", nil))
 	g.AddEdge(&Edge{Source: "mod:lib/Bar.svelte", Target: ActionTarget("", "save"), Type: EdgeAPICall, Label: "form"})
 
-	if got := resolvedTargets(g, "mod:lib/Bar.svelte", "form"); !equalStrings(got, []string{"endpoint:home:save"}) {
+	if got := formTargets(g, "mod:lib/Bar.svelte"); !equalStrings(got, []string{"endpoint:home:save"}) {
 		t.Fatalf("got %v", got)
 	}
 }
@@ -195,11 +203,11 @@ func TestImporterEdgeCarried(t *testing.T) {
 func TestResolvedEdges_FormActionDuplicateEndpoint(t *testing.T) {
 	g := NewGraph("/app")
 	g.AddNode(moduleNode("mod:routes/+page.svelte", "/app/routes"))
-	g.AddNode(actionNode("endpoint:b", "/app/routes/+page.server.ts", "/", "save"))
-	g.AddNode(actionNode("endpoint:a", "/app/routes/+page.server.js", "/", "save"))
+	g.AddNode(actionNode(pageAction{"endpoint:b", "/app/routes/+page.server.ts", "/", "save"}))
+	g.AddNode(actionNode(pageAction{"endpoint:a", "/app/routes/+page.server.js", "/", "save"}))
 	g.AddEdge(&Edge{Source: "mod:routes/+page.svelte", Target: ActionTarget("", "save"), Type: EdgeAPICall, Label: "form"})
 
-	if got := resolvedTargets(g, "mod:routes/+page.svelte", "form"); !equalStrings(got, []string{"endpoint:a"}) {
+	if got := formTargets(g, "mod:routes/+page.svelte"); !equalStrings(got, []string{"endpoint:a"}) {
 		t.Fatalf("got %v", got)
 	}
 }

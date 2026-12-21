@@ -184,12 +184,7 @@ func TestAnalyzeRooted_SameOriginCallsTargetRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AnalyzeRooted failed: %v", err)
 	}
-	got := make(map[string]bool)
-	for _, e := range edges {
-		if e.Type == model.EdgeAPICall {
-			got[e.Target] = true
-		}
-	}
+	got := apiCallTargets(edges)
 	want := []string{"route:GET /api/items", "route:DELETE /api/items/*", "service:example.com", "service:x.example.com"}
 	if len(got) != len(want) {
 		t.Fatalf("api call targets = %v, want %v", got, want)
