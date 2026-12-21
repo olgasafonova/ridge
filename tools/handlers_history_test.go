@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/olgasafonova/ridge/internal/drift"
 )
 
 func TestArchHistory_RejectsBadInput(t *testing.T) {
@@ -41,32 +43,35 @@ func TestArchHistory_AppliesSkipDirsToEveryCommit(t *testing.T) {
 	repo, _ := initDriftTestRepo(t)
 	h := NewHandlerRegistry(testLogger())
 
-	plain, err := h.archHistory(context.Background(), ArchHistoryArgs{Path: repo})
-	if err != nil {
-		t.Fatalf("archHistory: %v", err)
-	}
-	if len(plain.Entries) != 2 {
-		t.Fatalf("want 2 entries, got %d", len(plain.Entries))
-	}
-	newest, oldest := plain.Entries[0], plain.Entries[1]
+	newest, oldest := historyPair(t, h, ArchHistoryArgs{Path: repo})
 	if newest.NodeCount <= oldest.NodeCount || newest.ChangesFromPrevious == 0 {
 		t.Fatalf("second commit adds a package: newest %+v, oldest %+v", newest, oldest)
 	}
 
-	skipped, err := h.archHistory(context.Background(), ArchHistoryArgs{
+	newest, oldest = historyPair(t, h, ArchHistoryArgs{
 		Path:        repo,
 		ScanControl: ScanControl{SkipDirs: []string{"internal"}},
 	})
-	if err != nil {
-		t.Fatalf("archHistory with skip_dirs: %v", err)
-	}
-	newest, oldest = skipped.Entries[0], skipped.Entries[1]
 	if newest.NodeCount != oldest.NodeCount || newest.ChangesFromPrevious != 0 {
 		t.Fatalf("internal/ skipped, so both commits should match: newest %+v, oldest %+v", newest, oldest)
 	}
 	if newest.NodeCount == 0 {
 		t.Fatal("cmd/api should still be scanned")
 	}
+}
+
+// historyPair runs archHistory on the two-commit fixture and returns the
+// newest and oldest entries.
+func historyPair(t *testing.T, h *HandlerRegistry, args ArchHistoryArgs) (newest, oldest drift.HistoryEntry) {
+	t.Helper()
+	res, err := h.archHistory(context.Background(), args)
+	if err != nil {
+		t.Fatalf("archHistory %+v: %v", args.ScanControl, err)
+	}
+	if len(res.Entries) != 2 {
+		t.Fatalf("want 2 entries, got %d", len(res.Entries))
+	}
+	return res.Entries[0], res.Entries[1]
 }
 
 func TestArchHistory_LimitBoundsEntries(t *testing.T) {

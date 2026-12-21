@@ -67,43 +67,61 @@ func TestSchemaPropertiesAreDescribed(t *testing.T) {
 	byTool := map[string][]string{}
 
 	for _, tool := range res.Tools {
-		if tool.InputSchema == nil {
-			continue
-		}
-		// InputSchema crosses the wire as raw JSON, so round-trip it rather
-		// than reaching for a typed field that only exists server-side.
-		raw, err := json.Marshal(tool.InputSchema)
-		if err != nil {
-			t.Fatalf("%s: marshal input schema: %v", tool.Name, err)
-		}
-		var schema struct {
-			Properties map[string]struct {
-				Description string `json:"description"`
-			} `json:"properties"`
-		}
-		if err := json.Unmarshal(raw, &schema); err != nil {
-			t.Fatalf("%s: unmarshal input schema: %v", tool.Name, err)
-		}
-		for name, prop := range schema.Properties {
-			total++
-			if prop.Description == "" {
-				missing++
-				byTool[tool.Name] = append(byTool[tool.Name], name)
-			}
+		count, undescribed := undescribedProperties(t, tool)
+		total += count
+		missing += len(undescribed)
+		if len(undescribed) > 0 {
+			byTool[tool.Name] = undescribed
 		}
 	}
 
 	if missing > 0 {
-		names := make([]string, 0, len(byTool))
-		for n := range byTool {
-			names = append(names, n)
-		}
-		sort.Strings(names)
-		for _, n := range names {
-			sort.Strings(byTool[n])
-			t.Errorf("%s: %d undescribed %v", n, len(byTool[n]), byTool[n])
-		}
+		reportUndescribed(t, byTool)
 		t.Errorf("TOTAL %d of %d properties undescribed across %d of %d tools",
 			missing, total, len(byTool), len(res.Tools))
+	}
+}
+
+// undescribedProperties returns how many input properties tool has and the
+// names of those without a description.
+func undescribedProperties(t *testing.T, tool *mcp.Tool) (total int, undescribed []string) {
+	t.Helper()
+	if tool.InputSchema == nil {
+		return 0, nil
+	}
+	// InputSchema crosses the wire as raw JSON, so round-trip it rather
+	// than reaching for a typed field that only exists server-side.
+	raw, err := json.Marshal(tool.InputSchema)
+	if err != nil {
+		t.Fatalf("%s: marshal input schema: %v", tool.Name, err)
+	}
+	var schema struct {
+		Properties map[string]struct {
+			Description string `json:"description"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatalf("%s: unmarshal input schema: %v", tool.Name, err)
+	}
+	for name, prop := range schema.Properties {
+		if prop.Description == "" {
+			undescribed = append(undescribed, name)
+		}
+	}
+	return len(schema.Properties), undescribed
+}
+
+// reportUndescribed reports each tool's undescribed properties, tools and
+// properties sorted.
+func reportUndescribed(t *testing.T, byTool map[string][]string) {
+	t.Helper()
+	names := make([]string, 0, len(byTool))
+	for n := range byTool {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		sort.Strings(byTool[n])
+		t.Errorf("%s: %d undescribed %v", n, len(byTool[n]), byTool[n])
 	}
 }
