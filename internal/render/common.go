@@ -434,6 +434,22 @@ func filterRenderEdges(edges []*model.Edge, keep func(*model.Edge) bool) []*mode
 	return filtered
 }
 
+// ReducesEdges reports whether the renderer for opts calls TransitiveReduce
+// with effect, so an arrow a longer path already implies is left out of the
+// drawn diagram. Keep the format list in step with the renderers that call
+// vg.TransitiveReduce(); TestReducesEdgesMatchesRenderers checks it.
+func ReducesEdges(opts Options) bool {
+	if opts.GroupDepth > 0 {
+		return false
+	}
+	switch opts.Format {
+	case FormatMermaid, FormatPlantUML, FormatC4, FormatStructurizr, FormatDrawIO, FormatExcalidraw:
+		return true
+	default:
+		return false
+	}
+}
+
 // PrepareGraph applies view-level filtering and optional super-node pruning.
 func PrepareGraph(graph *model.ArchGraph, opts Options) *VisibleGraph {
 	vg := FilterGraph(graph, opts.ViewLevel)

@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
 	"testing"
@@ -144,5 +145,89 @@ func TestReadback_CapsKeptList(t *testing.T) {
 	}
 	if len(rb.Notes) == 0 {
 		t.Error("want a note on the capped kept list")
+	}
+}
+
+// fanGraph builds root -> m00..m59 -> hub, so root's out list, hub's in list
+// and root's reach list all run past readbackReachCap.
+func fanGraph() *model.ArchGraph {
+	g := model.NewGraph("/fixture")
+	g.AddNode(&model.Node{ID: "root", Name: "root", Type: model.NodePackage})
+	g.AddNode(&model.Node{ID: "hub", Name: "hub", Type: model.NodePackage})
+	for i := range readbackReachCap + 10 {
+		id := fmt.Sprintf("m%02d", i)
+		g.AddNode(&model.Node{ID: id, Name: id, Type: model.NodePackage})
+		g.AddEdge(&model.Edge{Source: "root", Target: id, Type: model.EdgeDependency, Confidence: 1})
+		g.AddEdge(&model.Edge{Source: id, Target: "hub", Type: model.EdgeDependency, Confidence: 1})
+	}
+	return g
+}
+
+func TestReadback_CutNeighbourListsCarryTotals(t *testing.T) {
+	rb := buildReadback(fanGraph(), componentOpts(), []string{"root", "hub", "m00"})
+	byID := map[string]ReadbackNode{}
+	for _, n := range rb.Kept {
+		byID[n.ID] = n
+	}
+	fan := readbackReachCap + 10
+	checks := []struct {
+		label     string
+		listLen   int
+		total     int
+		wantTotal int
+	}{
+		{"root out", len(byID["root"].Out), byID["root"].OutTotal, fan},
+		{"hub in", len(byID["hub"].In), byID["hub"].InTotal, fan},
+		{"m00 in (not cut)", len(byID["m00"].In), byID["m00"].InTotal, 0},
+	}
+	for _, c := range checks {
+		if c.total != c.wantTotal || c.listLen > readbackReachCap {
+			t.Errorf("%s: %d names, total %d; want at most %d names, total %d", c.label, c.listLen, c.total, readbackReachCap, c.wantTotal)
+		}
+	}
+}
+
+func TestReadback_CutReachListCarriesTotal(t *testing.T) {
+	rb := buildReadback(fanGraph(), componentOpts(), nil)
+	if len(rb.EntryPoints) != 1 || rb.EntryPoints[0].ID != "root" {
+		t.Fatalf("entry points = %+v, want only root", rb.EntryPoints)
+	}
+	ep := rb.EntryPoints[0]
+	if want := readbackReachCap + 11; len(ep.Reaches) != readbackReachCap || ep.ReachesTotal != want {
+		t.Errorf("root reaches %d names, total %d; want %d names, total %d", len(ep.Reaches), ep.ReachesTotal, readbackReachCap, want)
+	}
+}
+
+// shortcutGraph has a -> b -> c plus the shortcut a -> c that the path implies.
+func shortcutGraph() *model.ArchGraph {
+	g := model.NewGraph("/fixture")
+	for _, id := range []string{"a", "b", "c"} {
+		g.AddNode(&model.Node{ID: id, Name: id, Type: model.NodePackage})
+	}
+	for _, e := range [][2]string{{"a", "b"}, {"b", "c"}, {"a", "c"}} {
+		g.AddEdge(&model.Edge{Source: e[0], Target: e[1], Type: model.EdgeDependency, Confidence: 1})
+	}
+	return g
+}
+
+func TestReadback_EdgesFollowTheDrawnArrows(t *testing.T) {
+	cases := []struct {
+		format    render.Format
+		wantOut   []string
+		wantEdges int
+	}{
+		{render.FormatMermaid, []string{"b"}, 2},
+		{render.FormatJSON, []string{"b", "c"}, 3},
+	}
+	for _, c := range cases {
+		opts := componentOpts()
+		opts.Format = c.format
+		rb := buildReadback(shortcutGraph(), opts, []string{"a"})
+		if len(rb.Kept) == 0 {
+			t.Fatalf("%s: a not kept", c.format)
+		}
+		if got := rb.Kept[0].Out; !slices.Equal(got, c.wantOut) || rb.EdgesKept != c.wantEdges {
+			t.Errorf("%s: a out %v, %d edges; want %v, %d edges", c.format, got, rb.EdgesKept, c.wantOut, c.wantEdges)
+		}
 	}
 }
