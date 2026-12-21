@@ -9,6 +9,12 @@ change tool arguments or result fields.
 
 ### Added
 
+- `arch_generate` returns a `readback`: node and edge counts, the kept nodes
+  with their neighbours, every dropped node with the option that dropped it
+  (`view_level`, `prune_threshold` or `min_degree`), and the entry points with
+  what they reach. The new `select` argument narrows it to named nodes. It is
+  built from the graph, so a `max_chars` cut does not change it. Before, only
+  nodes dropped by `prune_threshold` were named.
 - `arch_diff`, `arch_drift` and `arch_drift_explain` report `coverage`: files
   analyzed and failed on each side, truncation, and whether the two scans are
   directly comparable, with the reasons when they are not. A file that parsed

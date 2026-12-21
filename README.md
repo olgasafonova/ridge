@@ -199,6 +199,8 @@ Analyzers recognize common infrastructure packages and classify them automatical
 
 `arch_generate` caps the diagram at 100,000 characters by default. A longer one comes back cut, with `truncated: true`, `total_chars` set to the full length, and a note naming the `max_chars` value that returns it whole. HTML and forcegraph are larger than the default, so pass `max_chars=1000000` for those.
 
+Every `arch_generate` result also carries a `readback`, built from the graph rather than the diagram text, so a cut diagram still gets a full one. It counts nodes and edges, lists the kept nodes with the names on their incoming and outgoing edges, lists every dropped node with the option that dropped it (`view_level`, `prune_threshold` or `min_degree`), and names the entry points with what each reaches. Pass `select` with node names (case-insensitive substrings) to narrow it to those nodes, so an agent can check "is the billing service in the diagram, and what connects to it" without reading the diagram. Lists stop at 200 nodes, and neighbour and reach lists at 50 names.
+
 ## Setup
 
 ### Prerequisites

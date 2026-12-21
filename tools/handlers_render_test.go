@@ -427,6 +427,39 @@ func TestArchGenerate_MaxCharsCutsRealRender(t *testing.T) {
 	assertCharLimitFields(t, cut, charLimitWant{full.Diagram[:10], full.TotalChars, true})
 }
 
+// TestArchGenerate_ReadbackSurvivesTruncation checks the readback is built
+// from the graph, so a max_chars cut leaves it describing the whole diagram.
+func TestArchGenerate_ReadbackSurvivesTruncation(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, dir, "go.mod", "module example.com/app\n\ngo 1.22\n")
+	writeTestFile(t, dir, "cmd/api/main.go", "package main\n\nimport _ \"example.com/app/internal/store\"\n\nfunc main() {}\n")
+	writeTestFile(t, dir, "internal/store/store.go", "package store\n")
+	h := NewHandlerRegistry(testLogger())
+
+	full := mustArchGenerate(t, h, ArchGenerateArgs{Path: dir, ViewLevel: "component"})
+	cut := mustArchGenerate(t, h, ArchGenerateArgs{Path: dir, ViewLevel: "component", MaxChars: 10})
+	if !cut.Truncated {
+		t.Fatal("max_chars=10 did not truncate the diagram")
+	}
+	fullKept, cutKept := readbackNodesKept(t, full), readbackNodesKept(t, cut)
+	if fullKept == 0 {
+		t.Error("full readback keeps 0 nodes; want the scanned packages")
+	}
+	if cutKept != fullKept {
+		t.Errorf("nodes_kept cut=%d full=%d; want equal", cutKept, fullKept)
+	}
+}
+
+// readbackNodesKept returns res.Readback.NodesKept and fails the test when
+// the result carries no readback.
+func readbackNodesKept(t *testing.T, res *ArchGenerateResult) int {
+	t.Helper()
+	if res.Readback == nil {
+		t.Fatal("result has no readback")
+	}
+	return res.Readback.NodesKept
+}
+
 // mustArchGenerate runs archGenerate and fails the test on an error.
 func mustArchGenerate(t *testing.T, h *HandlerRegistry, args ArchGenerateArgs) *ArchGenerateResult {
 	t.Helper()

@@ -44,7 +44,7 @@ For repeat scans of the same repo, register it first with `arch_registry_add` (g
 | Endpoints, data paths, stores | `arch_dataflow` | Traces request → handler → DB. Use for "how does data flow", "what writes to the user table". |
 | Monolith vs microservices, service boundaries | `arch_boundaries` | Topology detection. Use for "is this one service or many", "where are the seams". |
 | Why it's structured this way | `arch_explain` | Narrative explanation using detected patterns. Use when the user wants reasoning, not raw graph data. |
-| Generate a diagram | `arch_generate` | 9 formats: Mermaid, PlantUML, C4, Structurizr DSL, JSON, draw.io XML, Excalidraw JSON, self-contained HTML, D3 force-directed. Default to Mermaid unless the user names a format. |
+| Generate a diagram | `arch_generate` | 9 formats: Mermaid, PlantUML, C4, Structurizr DSL, JSON, draw.io XML, Excalidraw JSON, self-contained HTML, D3 force-directed. Default to Mermaid unless the user names a format. The `readback` field lists kept and dropped nodes and their edges; pass `select` to check one node. |
 | Compare against a saved baseline | `arch_diff` | Reads a snapshot JSON, compares to current scan. Use after `arch_snapshot`. |
 | Compare two git refs | `arch_drift` | Scans both refs, returns the architectural delta. Use for "what changed since v1.0", "what did this PR change architecturally". |
 | Narrative explanation of drift | `arch_drift_explain` | Same input as `arch_drift` but returns prose, not a delta list. Use when the user wants "explain why this drifted". |
