@@ -166,7 +166,7 @@ func buildServerInstructions() string {
 
 // serverInstructionsTemplate is the prose around the derived lists. The first
 // %s is the supported languages, the second the output formats.
-const serverInstructionsTemplate = `Code to Arch MCP - Codebase Architecture Analysis
+const serverInstructionsTemplate = `Ridge - Codebase Architecture Analysis
 
 ## Getting Started
 
@@ -181,7 +181,7 @@ Point any tool at a codebase directory path, or register repos by alias for repe
 -> USE: arch_registry_list
 
 ### Remove a repo:
-"Remove the code-to-arch alias"
+"Remove the ridge alias"
 -> USE: arch_registry_remove
 
 Once registered, use repo="alias" instead of path in any tool.
@@ -204,6 +204,10 @@ Once registered, use repo="alias" instead of path in any tool.
 "What does this service depend on?"
 -> USE: arch_dependencies (internal, external, infrastructure)
 
+### Blast radius:
+"If I change this package, what else needs review?"
+-> USE: arch_blast_radius (everything that imports the target, grouped by depth)
+
 ### Data flow:
 "How does data flow through the system?"
 -> USE: arch_dataflow (endpoints, data paths, stores)
@@ -220,6 +224,10 @@ Once registered, use repo="alias" instead of path in any tool.
 "What changed architecturally since v1.0?"
 -> USE: arch_drift (compare two git refs)
 
+### Drift summary in prose:
+"Summarize what changed between v1.0 and main"
+-> USE: arch_drift_explain (2-5 sentence narrative plus the drift report)
+
 ### Validation:
 "Are there any architecture problems?"
 -> USE: arch_validate (circular deps, layering violations, custom .arch-rules.yaml)
@@ -227,6 +235,10 @@ Once registered, use repo="alias" instead of path in any tool.
 ### Fitness metrics:
 "How healthy is the architecture?"
 -> USE: arch_metrics (coupling, instability, dependency depth scores)
+
+### Recommendations:
+"How should I improve this architecture?"
+-> USE: arch_recommend (prioritized improvements, each with evidence and a confidence grade)
 
 ### History:
 "How has the architecture evolved?"

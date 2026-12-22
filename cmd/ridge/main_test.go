@@ -90,6 +90,7 @@ func TestServerInstructionsCoverRegistries(t *testing.T) {
 	}{
 		{"supported language (tools.SupportedLanguages, the analyzer registry)", tools.SupportedLanguages()},
 		{"output format (tools.SupportedFormats, the render dispatch map)", tools.SupportedFormats()},
+		{"tool name (tools.AllTools; add an entry to the Tool Selection Guide)", toolNames()},
 	}
 	for _, reg := range registries {
 		requireAllMentioned(t, instructions, reg.kind, reg.items)
@@ -100,6 +101,16 @@ func TestServerInstructionsCoverRegistries(t *testing.T) {
 	if strings.Contains(instructions, "%!") {
 		t.Errorf("server instructions contain an unrendered fmt placeholder:\n%s", instructions)
 	}
+}
+
+// toolNames returns the name of every registered tool, so the instructions'
+// hand-written Tool Selection Guide cannot leave one out.
+func toolNames() []string {
+	names := make([]string, 0, len(tools.AllTools))
+	for _, spec := range tools.AllTools {
+		names = append(names, spec.Name)
+	}
+	return names
 }
 
 // requireAllMentioned fails when the registry is empty and reports each item
