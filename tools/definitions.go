@@ -121,7 +121,7 @@ USE WHEN the user asks about data paths, where data enters the system,
 how it gets processed, and where it ends up.
 Identifies HTTP endpoints, message producers/consumers, and data stores.
 Returns structured process traces: entry-to-terminal chains with confidence scores and edge types, grouped by entry point. Each trace shows the full path from an endpoint through intermediate packages to a terminal node (database, queue, cache, or external API).
-WHY: Detects endpoints from stdlib patterns (net/http, Express, Flask/FastAPI). Custom frameworks or code-generated routes may not be detected.
+WHY: Detects endpoints from static route patterns: Go HandleFunc/Handle and router verb calls (net/http, chi, gin, echo, fiber, gorilla/mux), TypeScript Express-style router calls, NestJS decorators and SvelteKit route files, Python Flask/FastAPI decorators and Django urls.py, Rust route attributes (actix-web, rocket), Java Spring mapping annotations and JAX-RS/Quarkus @Path. Other frameworks (axum and warp routers, for example) and code-generated routes may not be detected.
 FAILS WHEN: no architecture data loaded (run arch_scan or arch_focus first). Returns empty data paths if the codebase has no HTTP handlers, message producers, or data stores.`,
 		Category: "analysis",
 		ReadOnly: true,
