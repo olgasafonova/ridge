@@ -25,7 +25,7 @@ allowed-tools:
 
 # ridge — Codebase Architecture Analysis
 
-Ridge is an MCP server that scans codebases (Go, TypeScript, Python, Markdown), builds an architecture graph (nodes + edges), and answers structural questions about the result. This skill teaches when to call which of the 19 tools so you don't pick `arch_scan` for a question that `arch_blast_radius` answers better.
+Ridge is an MCP server that scans codebases (Go, TypeScript, Python, Rust, Java, Markdown), builds an architecture graph (nodes + edges), and answers structural questions about the result. This skill teaches when to call which of the 19 tools so you don't pick `arch_scan` for a question that `arch_blast_radius` answers better.
 
 ## How to read this skill
 
@@ -37,10 +37,10 @@ For repeat scans of the same repo, register it first with `arch_registry_add` (g
 
 | User intent | Tool | Notes |
 |---|---|---|
-| Full overview of a repo | `arch_scan` | Returns nodes, edges, detected topology. Start here when the user hasn't been specific. |
+| Full overview of a repo | `arch_scan` | Returns counts and detected topology; pass `detail: "full"` for the node and edge lists. Start here when the user hasn't been specific. |
 | Drill into one subdirectory | `arch_focus` | Same shape as scan, scoped to one path. Use when "just the API service" or "only show internal/handlers". |
 | Internal vs external vs infrastructure deps | `arch_dependencies` | Returns three categorized lists. Use for "what does this depend on", "what external services does it call". |
-| What gets affected if X changes | `arch_blast_radius` | Pass the node ID; returns downstream-impacted nodes. Use for "what breaks if I refactor module Y", "who calls function Z". |
+| What gets affected if X changes | `arch_blast_radius` | Pass a node ID or a trailing fragment of an ID or path; returns every node that depends on the target, directly or through others, grouped by depth. Works at package and file level, not per function. Use for "what breaks if I refactor module Y", "what depends on this package". |
 | Endpoints, data paths, stores | `arch_dataflow` | Traces request → handler → DB. Use for "how does data flow", "what writes to the user table". |
 | Monolith vs microservices, service boundaries | `arch_boundaries` | Topology detection. Use for "is this one service or many", "where are the seams". |
 | Why it's structured this way | `arch_explain` | Narrative explanation using detected patterns. Use when the user wants reasoning, not raw graph data. |
@@ -51,7 +51,7 @@ For repeat scans of the same repo, register it first with `arch_registry_add` (g
 | Validate against architecture rules | `arch_validate` | Detects circular deps, layering violations. Honors `.arch-rules.yaml` from a trusted location (env-gated). Use for "any architecture problems", "is this clean". |
 | Architecture health metrics | `arch_metrics` | Coupling, instability, dependency depth. Use for "how healthy is this", "score this codebase". |
 | Recommendations | `arch_recommend` | Suggests architectural improvements based on detected smells. Use for "what should we fix first". |
-| Evolution over git history | `arch_history` | Walks commits, shows architecture over time. Use for "how has this evolved", "when did the cycle appear". |
+| Evolution over git history | `arch_history` | Walks commits, shows architecture over time. Returns node count, edge count and topology per commit. Use for "how has this evolved", "when did this start to grow". It does not report cycles; run `arch_validate` for those. |
 | Save a baseline | `arch_snapshot` | Persists the current scan as JSON for later `arch_diff`. Use before a risky refactor. |
 | Register a repo alias | `arch_registry_add` | Persists path + alias; subsequent tool calls pass `repo: "alias"`. Use after the first scan of any repo you'll revisit. |
 | List registered repos | `arch_registry_list` | Inventory. Use when the user says "what repos are registered". |
@@ -61,11 +61,11 @@ For repeat scans of the same repo, register it first with `arch_registry_add` (g
 
 ### Example 1: "What would break if I remove the cache layer?"
 
-This is a blast-radius question, not a scan question. Call `arch_blast_radius` with the cache node ID. If the user hasn't identified the cache node yet, call `arch_scan` first to find its ID (look for nodes of type `cache` in the result), then pass that ID to `arch_blast_radius`.
+This is a blast-radius question, not a scan question. Call `arch_blast_radius` with the cache node ID. If the user hasn't identified the cache node yet, call `arch_scan` with `detail: "full"` first to find its ID (look for nodes of type `cache` in the result), then pass that ID to `arch_blast_radius`.
 
 ```
-arch_scan(path: "/path/to/repo")              # locate nodes of type=cache
-arch_blast_radius(path: ".", target: "infra:cache")
+arch_scan(path: "/path/to/repo", detail: "full")   # locate nodes of type=cache
+arch_blast_radius(path: "/path/to/repo", target: "infra:cache")
 ```
 
 Present the result as a list of affected modules with edge types.
@@ -75,8 +75,8 @@ Present the result as a list of affected modules with edge types.
 Two-step: scan, then generate a diagram. Default to Mermaid; ask if they want a different format only if they hint at one ("for our docs site", "for a PowerPoint").
 
 ```
-arch_scan(path: ".")
-arch_generate(path: ".", format: "mermaid")
+arch_scan(path: "/path/to/repo")
+arch_generate(path: "/path/to/repo", format: "mermaid")
 ```
 
 If the result has more than ~30 nodes, suggest `arch_focus` on a subdirectory instead — diagrams of huge repos are unreadable.
@@ -86,7 +86,7 @@ If the result has more than ~30 nodes, suggest `arch_focus` on a subdirectory in
 Single call:
 
 ```
-arch_drift(path: ".", base_ref: "v1.0", head_ref: "HEAD")
+arch_drift(path: "/path/to/repo", base_ref: "v1.0", head_ref: "HEAD")
 ```
 
 If the user asks "why did it drift", follow up with `arch_drift_explain` using the same refs — that returns prose; `arch_drift` returns the delta.
