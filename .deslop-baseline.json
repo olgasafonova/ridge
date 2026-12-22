@@ -1,16 +1,16 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-12T21:32:31Z",
-  "deslop_version": "2.5.1",
+  "generated_at": "2026-12-22T11:59:24Z",
+  "deslop_version": "2.7.0",
   "scores": {
-    "file_health": 90.0,
+    "file_health": 85.0,
     "test_coverage": 100.0,
     "secret_detection": 100.0,
     "todo_debt": 100.0,
     "dependency_health": 100.0,
     "structural_quality": 100.0,
     "executable_hooks": 100.0,
-    "overall": 98.6
+    "overall": 97.9
   },
   "findings": [
     {
@@ -33,9 +33,17 @@
       "detector": "file_health",
       "severity": "warning",
       "key": "internal/analyzer/python/analyzer.go",
-      "summary": "internal/analyzer/python/analyzer.go (642 LOC)",
-      "fingerprint": "sha256:490eec6122cbcc29734afb02b9756689447ef56324104dd43f367024e238b9aa",
-      "id": "490e"
+      "summary": "internal/analyzer/python/analyzer.go (633 LOC)",
+      "fingerprint": "sha256:cb04fae2e60f922a0a34f7161d1bcfd22f5d103a42e83a0fb29537e90bb4a9d4",
+      "id": "cb04"
+    },
+    {
+      "detector": "file_health",
+      "severity": "warning",
+      "key": "internal/analyzer/rust/analyzer.go",
+      "summary": "internal/analyzer/rust/analyzer.go (508 LOC)",
+      "fingerprint": "sha256:cc231a6b1d099a8366cb305053cc9fb8767b0babcf8cab75046f0d1015a5ceca",
+      "id": "cc23"
     },
     {
       "detector": "file_health",
