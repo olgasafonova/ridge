@@ -12,7 +12,7 @@ package tools
 // ReadOnly marks tools that do not modify the user's environment. Several
 // read-only tools still make incidental side writes that are not the tool's
 // purpose: scans with repo=alias persist incremental scan state and refresh
-// registry metadata under ~/.mcp-context/code-to-arch/, and arch_drift /
+// registry metadata under ~/.mcp-context/ridge/, and arch_drift /
 // arch_drift_explain / arch_history check refs out into temporary git
 // worktrees that are removed afterwards. These are cache and transient
 // writes, so the tools stay readOnly.
@@ -269,7 +269,7 @@ FAILS WHEN: no architecture data loaded (run arch_scan or arch_focus first).`,
 		Description: `Register a codebase directory under a short alias for repeated use.
 USE WHEN the user wants to avoid passing the full path every time, or wants persistent incremental scan state across sessions.
 Pass the absolute path and an optional alias (defaults to the directory basename).
-Aliases persist to ~/.mcp-context/code-to-arch/registry.json.
+Aliases persist to ~/.mcp-context/ridge/registry.json.
 FAILS WHEN: path doesn't exist or is not a directory, alias is already registered (pick a different alias).`,
 		Category:    "registry",
 		Destructive: false, // additive: refuses an alias that already exists
