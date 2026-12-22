@@ -55,8 +55,8 @@ make check       # fmt-check + vet + test
 
 ## Adding New Language Analyzers
 1. Create `internal/analyzer/<lang>/analyzer.go` implementing the Analyzer interface
-2. Register in `internal/scanner/scanner.go` file extension mapping
-3. Add test fixtures in `testdata/`
+2. Return its file extensions from `Extensions()` and add its constructor to `defaultAnalyzers()` in `tools/handlers.go`; the scanner builds its extension map from those
+3. Add tests beside the analyzer in `internal/analyzer/<lang>/`; they write source snippets into `t.TempDir()`, there is no `testdata/` directory
 
 ## CodeScene
 
