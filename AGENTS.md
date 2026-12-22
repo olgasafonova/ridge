@@ -20,33 +20,12 @@ bd close <id>         # Complete work
 - Run `bd prime` for detailed command reference and session close protocol
 - Use `bd remember` for persistent knowledge — do NOT use MEMORY.md files
 
-## Session Completion
+## Session close
 
-**When ending a work session**, you MUST complete ALL steps below. Work is NOT complete until `git push` succeeds.
-
-**MANDATORY WORKFLOW:**
-
-1. **File issues for remaining work** - Create issues for anything that needs follow-up
-2. **Run quality gates** (if code changed) - Tests, linters, builds
-3. **Update issue status** - Close finished work, update in-progress items
-4. **PUSH TO REMOTE** - This is MANDATORY. The git-tracked `.beads/issues.jsonl` is the record; do not run `bd dolt push`, which leaves a stale `refs/dolt/data` on origin that later `bd init` bootstraps from:
-   ```bash
-   git pull --rebase
-   bd export > .beads/issues.jsonl
-   git add .beads/issues.jsonl <changed files>   # explicit paths, never -A
-   git commit
-   git push
-   git status  # MUST show "up to date with origin"
-   ```
-5. **Clean up** - Clear stashes, prune remote branches
-6. **Verify** - All changes committed AND pushed
-7. **Hand off** - Provide context for next session
-
-**CRITICAL RULES:**
-- Work is NOT complete until `git push` succeeds
-- NEVER stop before pushing - that leaves work stranded locally
-- NEVER say "ready to push when you are" - YOU must push
-- If push fails, resolve and retry until it succeeds
+- Do not commit or push without the maintainer's go-ahead.
+- Never run `bd dolt push` or `bd sync`.
+- After changing beads: `bd export > .beads/issues.jsonl`, check that its line count equals the total in `bd stats`, and commit the JSONL when the maintainer says to commit.
+- Leave stashes and branches alone unless the maintainer asks.
 <!-- END BEADS INTEGRATION -->
 
 ## CodeScene
