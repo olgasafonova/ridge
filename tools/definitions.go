@@ -12,7 +12,7 @@ package tools
 // ReadOnly marks tools that do not modify the user's environment. Several
 // read-only tools still make incidental side writes that are not the tool's
 // purpose: scans with repo=alias persist incremental scan state and refresh
-// registry metadata under ~/.mcp-context/code-to-arch/, and arch_drift /
+// registry metadata under ~/.mcp-context/ridge/, and arch_drift /
 // arch_drift_explain / arch_history check refs out into temporary git
 // worktrees that are removed afterwards. These are cache and transient
 // writes, so the tools stay readOnly.
@@ -121,7 +121,7 @@ USE WHEN the user asks about data paths, where data enters the system,
 how it gets processed, and where it ends up.
 Identifies HTTP endpoints, message producers/consumers, and data stores.
 Returns structured process traces: entry-to-terminal chains with confidence scores and edge types, grouped by entry point. Each trace shows the full path from an endpoint through intermediate packages to a terminal node (database, queue, cache, or external API).
-WHY: Detects endpoints from stdlib patterns (net/http, Express, Flask/FastAPI). Custom frameworks or code-generated routes may not be detected.
+WHY: Detects endpoints from static route patterns: Go HandleFunc/Handle and router verb calls (net/http, chi, gin, echo, fiber, gorilla/mux), TypeScript Express-style router calls, NestJS decorators and SvelteKit route files, Python Flask/FastAPI decorators and Django urls.py, Rust route attributes (actix-web, rocket), Java Spring mapping annotations and JAX-RS/Quarkus @Path. Other frameworks (axum and warp routers, for example) and code-generated routes may not be detected.
 FAILS WHEN: no architecture data loaded (run arch_scan or arch_focus first). Returns empty data paths if the codebase has no HTTP handlers, message producers, or data stores.`,
 		Category: "analysis",
 		ReadOnly: true,
@@ -269,7 +269,7 @@ FAILS WHEN: no architecture data loaded (run arch_scan or arch_focus first).`,
 		Description: `Register a codebase directory under a short alias for repeated use.
 USE WHEN the user wants to avoid passing the full path every time, or wants persistent incremental scan state across sessions.
 Pass the absolute path and an optional alias (defaults to the directory basename).
-Aliases persist to ~/.mcp-context/code-to-arch/registry.json.
+Aliases persist to ~/.mcp-context/ridge/registry.json.
 FAILS WHEN: path doesn't exist or is not a directory, alias is already registered (pick a different alias).`,
 		Category:    "registry",
 		Destructive: false, // additive: refuses an alias that already exists
