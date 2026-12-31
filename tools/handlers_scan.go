@@ -103,13 +103,14 @@ func (h *HandlerRegistry) persistIncrementalState(alias string, result *scanner.
 }
 
 // scanPath runs a cached scan and unwraps the graph.
-// Returns the graph even on ErrLimitReached (partial result).
-func (h *HandlerRegistry) scanPath(ctx context.Context, path, alias string, sc ScanControl) (*model.ArchGraph, error) {
+// Returns the graph even on ErrLimitReached; the PartialScan then says so, and
+// callers embed it in their result.
+func (h *HandlerRegistry) scanPath(ctx context.Context, path, alias string, sc ScanControl) (*model.ArchGraph, PartialScan, error) {
 	result, err := h.cachedScan(ctx, path, alias, sc.toScanOptions())
 	if err != nil && !errors.Is(err, scanner.ErrLimitReached) {
-		return nil, err
+		return nil, PartialScan{}, err
 	}
-	return result.Graph, nil
+	return result.Graph, partialScan(result), nil
 }
 
 // =============================================================================

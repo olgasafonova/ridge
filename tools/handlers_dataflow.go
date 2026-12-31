@@ -25,6 +25,7 @@ type ArchDataflowResult struct {
 	DataPaths []string             `json:"data_paths"`
 	Traces    []model.ProcessTrace `json:"traces"`
 	Summary   string               `json:"summary"`
+	PartialScan
 }
 
 func (h *HandlerRegistry) archDataflow(ctx context.Context, args ArchDataflowArgs) (*ArchDataflowResult, error) {
@@ -36,7 +37,7 @@ func (h *HandlerRegistry) archDataflow(ctx context.Context, args ArchDataflowArg
 		return nil, err
 	}
 
-	graph, err := h.scanPath(ctx, path, alias, args.ScanControl)
+	graph, partial, err := h.scanPath(ctx, path, alias, args.ScanControl)
 	if err != nil {
 		return nil, fmt.Errorf("scanning codebase: %w", err)
 	}
@@ -46,10 +47,11 @@ func (h *HandlerRegistry) archDataflow(ctx context.Context, args ArchDataflowArg
 	traces := detector.ComputeTraces(graph)
 
 	return &ArchDataflowResult{
-		Endpoints: endpoints,
-		DataPaths: dataPaths,
-		Traces:    traces,
-		Summary:   fmt.Sprintf("Found %d endpoints, %d data paths, %d process traces", len(endpoints), len(dataPaths), len(traces)),
+		Endpoints:   endpoints,
+		DataPaths:   dataPaths,
+		Traces:      traces,
+		Summary:     fmt.Sprintf("Found %d endpoints, %d data paths, %d process traces", len(endpoints), len(dataPaths), len(traces)),
+		PartialScan: partial,
 	}, nil
 }
 
@@ -100,6 +102,7 @@ type ArchBoundariesResult struct {
 	Reason       string                   `json:"reason"`                  // which rule produced the topology
 	Ambiguous    bool                     `json:"ambiguous"`               // true when the verdict is borderline
 	Summary      string                   `json:"summary"`
+	PartialScan
 }
 
 func (h *HandlerRegistry) archBoundaries(ctx context.Context, args ArchBoundariesArgs) (*ArchBoundariesResult, error) {
@@ -121,7 +124,8 @@ func (h *HandlerRegistry) archBoundaries(ctx context.Context, args ArchBoundarie
 	// language mix, scan limits), so a scan failure degrades to nil signals
 	// instead of failing the tool.
 	var graphSignals *detector.GraphSignals
-	if graph, scanErr := h.scanPath(ctx, path, alias, args.ScanControl); scanErr == nil {
+	graph, partial, scanErr := h.scanPath(ctx, path, alias, args.ScanControl)
+	if scanErr == nil {
 		graphSignals = detector.ComputeGraphSignals(result.Boundaries, graph)
 	} else {
 		h.logger.Warn("arch_boundaries: scan for graph signals failed; returning marker evidence only",
@@ -138,6 +142,7 @@ func (h *HandlerRegistry) archBoundaries(ctx context.Context, args ArchBoundarie
 		Reason:       result.Reason,
 		Ambiguous:    result.Ambiguous,
 		Summary:      boundariesSummary(result, len(boundaries), graphSignals),
+		PartialScan:  partial,
 	}, nil
 }
 

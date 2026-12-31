@@ -45,6 +45,15 @@ change tool arguments or result fields.
 
 - `drift.Save` takes the scan's coverage as a fourth argument (nil allowed).
 
+### Fixed
+
+- Eight tools did not say when `max_files`, `max_nodes` or `timeout_secs` cut
+  their scan short: `arch_dependencies`, `arch_blast_radius`, `arch_dataflow`,
+  `arch_boundaries`, `arch_explain`, `arch_metrics`, `arch_recommend` and
+  `arch_generate`. They now add a `scan_warning` and the scan's `coverage`. A
+  complete scan returns what it did before. `arch_blast_radius` also says so
+  when the target is not in the part that was scanned.
+
 ## [0.1.0] - 14-11-2026
 
 First tagged release. Until now `go install ...@latest` built whatever was on
