@@ -30,6 +30,7 @@ type ArchSnapshotResult struct {
 	NodeCount int    `json:"node_count"`
 	EdgeCount int    `json:"edge_count"`
 	Summary   string `json:"summary"`
+	PartialScan
 }
 
 func (h *HandlerRegistry) archSnapshot(ctx context.Context, args ArchSnapshotArgs) (*ArchSnapshotResult, error) {
@@ -63,10 +64,11 @@ func (h *HandlerRegistry) archSnapshot(ctx context.Context, args ArchSnapshotArg
 	}
 
 	return &ArchSnapshotResult{
-		File:      outFile,
-		NodeCount: len(snap.Nodes),
-		EdgeCount: len(snap.Edges),
-		Summary:   fmt.Sprintf("Saved snapshot with %d nodes and %d edges to %s", len(snap.Nodes), len(snap.Edges), outFile),
+		File:        outFile,
+		NodeCount:   len(snap.Nodes),
+		EdgeCount:   len(snap.Edges),
+		Summary:     fmt.Sprintf("Saved snapshot with %d nodes and %d edges to %s", len(snap.Nodes), len(snap.Edges), outFile),
+		PartialScan: partialScan(result),
 	}, nil
 }
 
@@ -199,7 +201,7 @@ func (h *HandlerRegistry) archRecommend(ctx context.Context, args ArchRecommendA
 	customRules, _ := h.loadCustomRules(path)
 	violations := detector.ValidateGraph(graph, customRules)
 	metrics := detector.ComputeMetrics(graph)
-	boundaries, _ := detector.DetectBoundaries(args.Path)
+	boundaries, _ := detector.DetectBoundaries(path)
 	explanation := detector.ExplainArchitecture(graph, boundaries)
 
 	recs := detector.RecommendArchitecture(graph, violations, metrics, explanation)

@@ -56,10 +56,11 @@ func (h *HandlerRegistry) cachedScan(ctx context.Context, path, alias string, op
 }
 
 // scanOptsKey builds a deterministic cache-key suffix from the limit and
-// skip-pattern fields of ScanOptions.
+// skip-pattern fields of ScanOptions. The timeout is one of the limits: without
+// it, a scan cut by a short timeout would also answer the call that raises it.
 func scanOptsKey(opts scanner.ScanOptions) string {
-	return fmt.Sprintf("%d|%d|%d|%t|%s|%s",
-		opts.MaxFiles, opts.MaxNodes, opts.Workers, opts.IncludeTests,
+	return fmt.Sprintf("%d|%d|%s|%d|%t|%s|%s",
+		opts.MaxFiles, opts.MaxNodes, opts.Timeout, opts.Workers, opts.IncludeTests,
 		strings.Join(opts.SkipDirs, ","),
 		strings.Join(opts.SkipGlobs, ","),
 	)

@@ -35,6 +35,9 @@ var graphTools = map[string]func(context.Context, *HandlerRegistry, string, Scan
 	"arch_generate": func(ctx context.Context, h *HandlerRegistry, dir string, sc ScanControl) (any, error) {
 		return h.archGenerate(ctx, ArchGenerateArgs{Path: dir, ScanControl: sc})
 	},
+	"arch_snapshot": func(ctx context.Context, h *HandlerRegistry, dir string, sc ScanControl) (any, error) {
+		return h.archSnapshot(ctx, ArchSnapshotArgs{Path: dir, ScanControl: sc})
+	},
 }
 
 // writeFivePackages writes a module with the packages pkg0 to pkg4.

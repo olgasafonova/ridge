@@ -198,6 +198,7 @@ FAILS WHEN: no architecture data loaded (run arch_scan or arch_focus first), bas
 		Description: `Show how architecture has evolved over git history.
 USE WHEN the user asks "how has the architecture changed over time?" or wants to see growth patterns.
 Samples key commits/tags and shows component counts, new services, removed services.
+An entry whose scan stopped at a limit carries coverage, and its counts cover only the scanned part. An entry that could not be checked out or scanned carries scan_error. changes_from_previous is left out when the commit or the one before it was not scanned completely.
 For comparing exactly two git refs, use arch_drift instead.
 FAILS WHEN: directory is not a git repository. Produces minimal output if the repo has too few commits or tags to show meaningful evolution.`,
 		Category: "history",

@@ -2,7 +2,11 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
+
+	"github.com/olgasafonova/ridge/internal/scanner"
 )
 
 // TestArchScan_MutualExclusion verifies the validation rule:
@@ -50,6 +54,24 @@ func TestScanControl_IncludeTests(t *testing.T) {
 	}
 	if scanOptsKey(without) == scanOptsKey(with) {
 		t.Fatalf("cache key %q is the same with and without tests", scanOptsKey(with))
+	}
+}
+
+// A scan cut by a short timeout must not answer the call that raises it.
+func TestCachedScan_RaisingTheTimeoutScansAgain(t *testing.T) {
+	dir := writeFivePackages(t)
+	h := NewHandlerRegistry(testLogger())
+
+	cut, err := h.cachedScan(t.Context(), dir, "", scanner.ScanOptions{Timeout: time.Nanosecond})
+	if !errors.Is(err, scanner.ErrLimitReached) || !cut.Truncated {
+		t.Fatalf("a timeout of 1 ns should cut the scan, got error %v", err)
+	}
+	full, err := h.cachedScan(t.Context(), dir, "", scanner.ScanOptions{Timeout: 2 * time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if full.Truncated || full.Stats.FilesAnalyzed != 5 {
+		t.Errorf("want a complete scan of 5 files, got truncated=%v with %d files", full.Truncated, full.Stats.FilesAnalyzed)
 	}
 }
 

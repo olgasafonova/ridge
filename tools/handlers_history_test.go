@@ -44,7 +44,7 @@ func TestArchHistory_AppliesSkipDirsToEveryCommit(t *testing.T) {
 	h := NewHandlerRegistry(testLogger())
 
 	newest, oldest := historyPair(t, h, ArchHistoryArgs{Path: repo})
-	if newest.NodeCount <= oldest.NodeCount || newest.ChangesFromPrevious == 0 {
+	if newest.NodeCount <= oldest.NodeCount || changeCount(t, newest) == 0 {
 		t.Fatalf("second commit adds a package: newest %+v, oldest %+v", newest, oldest)
 	}
 
@@ -52,7 +52,7 @@ func TestArchHistory_AppliesSkipDirsToEveryCommit(t *testing.T) {
 		Path:        repo,
 		ScanControl: ScanControl{SkipDirs: []string{"internal"}},
 	})
-	if newest.NodeCount != oldest.NodeCount || newest.ChangesFromPrevious != 0 {
+	if newest.NodeCount != oldest.NodeCount || changeCount(t, newest) != 0 {
 		t.Fatalf("internal/ skipped, so both commits should match: newest %+v, oldest %+v", newest, oldest)
 	}
 	if newest.NodeCount == 0 {
@@ -72,6 +72,15 @@ func historyPair(t *testing.T, h *HandlerRegistry, args ArchHistoryArgs) (newest
 		t.Fatalf("want 2 entries, got %d", len(res.Entries))
 	}
 	return res.Entries[0], res.Entries[1]
+}
+
+// changeCount returns the entry's change count, which a complete scan always has.
+func changeCount(t *testing.T, entry drift.HistoryEntry) int {
+	t.Helper()
+	if entry.ChangesFromPrevious == nil {
+		t.Fatalf("no change count on %+v", entry)
+	}
+	return *entry.ChangesFromPrevious
 }
 
 func TestArchHistory_LimitBoundsEntries(t *testing.T) {

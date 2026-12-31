@@ -214,13 +214,22 @@ type ArchHistoryArgs struct {
 type ArchHistoryResult struct {
 	Entries []drift.HistoryEntry `json:"entries"`
 	Summary string               `json:"summary"`
+	// ScanWarning is set when at least one commit's scan stopped at a limit.
+	// The coverage of each entry tells which.
+	ScanWarning string `json:"scan_warning,omitempty"`
 }
 
 // scanResult holds the output of scanning a single commit in parallel.
 type scanResult struct {
-	graph *model.ArchGraph
+	graph *model.ArchGraph // nil when the commit could not be scanned
 	entry drift.HistoryEntry
 }
+
+// cut reports whether the scan of the commit stopped at a limit.
+func (r *scanResult) cut() bool { return r.entry.Coverage != nil }
+
+// failed reports whether the commit could not be checked out or scanned.
+func (r *scanResult) failed() bool { return r.entry.ScanError != "" }
 
 func (h *HandlerRegistry) archHistory(ctx context.Context, args ArchHistoryArgs) (*ArchHistoryResult, error) {
 	path, _, err := h.resolveRepoPath(args.Path, args.Repo)
@@ -246,23 +255,42 @@ func (h *HandlerRegistry) archHistory(ctx context.Context, args ArchHistoryArgs)
 	}
 
 	annotateChangesFromPrev(results)
+	return historyResult(results), nil
+}
 
-	entries := make([]drift.HistoryEntry, len(results))
-	for i, r := range results {
-		entries[i] = r.entry
+// historyResult collects the entries. The summary counts the commits that were
+// scanned in part or not at all, so a reader of the summary alone learns that
+// some numbers are not the whole picture.
+func historyResult(results []scanResult) *ArchHistoryResult {
+	res := &ArchHistoryResult{Entries: make([]drift.HistoryEntry, len(results))}
+	var cut, failed int
+	for i := range results {
+		r := &results[i]
+		res.Entries[i] = r.entry
+		if r.cut() {
+			cut++
+		}
+		if r.failed() {
+			failed++
+		}
 	}
 
-	return &ArchHistoryResult{
-		Entries: entries,
-		Summary: fmt.Sprintf("Analyzed %d commits", len(entries)),
-	}, nil
+	res.Summary = fmt.Sprintf("Analyzed %d commits", len(results))
+	if cut > 0 {
+		res.Summary += fmt.Sprintf("; %d only in part, because the scan stopped at a limit (see coverage)", cut)
+		res.ScanWarning = scanLimitWarning
+	}
+	if failed > 0 {
+		res.Summary += fmt.Sprintf("; %d not at all (see scan_error)", failed)
+	}
+	return res
 }
 
 // scanCommitsParallel checks out each commit in its own worktree and scans it,
 // up to 4 concurrently. Each goroutine writes to its own slot, so no locking
 // is needed. Per-commit scan failures are non-fatal: the entry survives with
-// zero counts. opts applies to every commit's scan, so the entries stay
-// comparable with each other.
+// zero counts and a scan_error. opts applies to every commit's scan, so the
+// entries stay comparable with each other.
 func (h *HandlerRegistry) scanCommitsParallel(ctx context.Context, path string, commits []drift.GitLogEntry, opts scanner.ScanOptions) ([]scanResult, error) {
 	results := make([]scanResult, len(commits))
 	g, gctx := errgroup.WithContext(ctx)
@@ -293,39 +321,49 @@ type commitScan struct {
 }
 
 // scanCommitInto checks out a single commit and populates the result's graph
-// and entry counts. Errors are silently swallowed so one bad commit doesn't
-// abort the whole history scan.
+// and entry counts. An error goes into the entry, so one bad commit doesn't
+// abort the whole history scan. A scan that stopped at a limit keeps its
+// partial graph, and the entry's coverage says so.
 func (h *HandlerRegistry) scanCommitInto(ctx context.Context, c commitScan, r *scanResult) {
-	worktree, cleanup, wErr := drift.CheckoutRef(ctx, c.repoPath, c.hash)
-	if wErr != nil {
+	worktree, cleanup, err := drift.CheckoutRef(ctx, c.repoPath, c.hash)
+	if err != nil {
+		r.entry.ScanError = "checkout failed: " + err.Error()
 		return
 	}
 	defer cleanup()
-	scanned, scanErr := h.scanner.ScanWithOptions(ctx, worktree, c.opts)
-	if scanErr != nil {
+	scanned, err := h.scanner.ScanWithOptions(ctx, worktree, c.opts)
+	if err != nil && !errors.Is(err, scanner.ErrLimitReached) {
+		r.entry.ScanError = "scan failed: " + err.Error()
 		return
 	}
 	graph := scanned.Graph
 	r.graph = graph
+	r.entry.Coverage = partialScan(scanned).Coverage
 	r.entry.NodeCount = graph.NodeCount()
 	r.entry.EdgeCount = graph.EdgeCount()
 	r.entry.Topology = string(graph.Topology)
 }
 
-// annotateChangesFromPrev walks results oldest-first and records the number of
-// drift changes between each commit and the prior one that scanned successfully.
-// commits arrive most-recent-first, so iteration goes end → start.
+// annotateChangesFromPrev records the number of drift changes between each
+// commit and the one before it. Results arrive most recent first. The count is
+// left out when either commit was cut or failed: partial graphs differ by what
+// each scan reached, so the number would not describe the code. The oldest
+// entry has nothing before it and gets 0.
 func annotateChangesFromPrev(results []scanResult) {
-	var prevGraph *model.ArchGraph
-	for i := len(results) - 1; i >= 0; i-- {
-		r := &results[i]
-		if r.graph == nil {
+	for i := range results {
+		current := &results[i]
+		if current.cut() || current.failed() {
 			continue
 		}
-		if prevGraph != nil {
-			report := drift.Compare(prevGraph, r.graph)
-			r.entry.ChangesFromPrevious = len(report.Changes)
+		if i == len(results)-1 {
+			current.entry.ChangesFromPrevious = new(0)
+			continue
 		}
-		prevGraph = r.graph
+		previous := &results[i+1]
+		if previous.cut() || previous.failed() {
+			continue
+		}
+		report := drift.Compare(previous.graph, current.graph)
+		current.entry.ChangesFromPrevious = new(len(report.Changes))
 	}
 }
