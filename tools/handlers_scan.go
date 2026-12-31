@@ -46,13 +46,21 @@ func (h *HandlerRegistry) cachedScan(ctx context.Context, path, alias string, op
 		return nil, err
 	}
 
-	h.cache.Put(key, result)
+	h.keepScan(ctx, key, alias, result)
+	return result, err
+}
 
+// keepScan puts result in the cache and, for an alias, in the registry. ctx is
+// the caller's. When it is done, the caller ended the scan, not a limit in the
+// cache key, so nothing is kept.
+func (h *HandlerRegistry) keepScan(ctx context.Context, key, alias string, result *scanner.ScanResult) {
+	if ctx.Err() != nil {
+		return
+	}
+	h.cache.Put(key, result)
 	if alias != "" && result.State != nil {
 		h.persistIncrementalState(alias, result)
 	}
-
-	return result, err
 }
 
 // scanWithTopology scans path and sets the topology of the graph, which the
