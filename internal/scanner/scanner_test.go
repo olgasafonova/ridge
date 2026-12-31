@@ -177,7 +177,7 @@ func TestSupportedExtensions(t *testing.T) {
 func TestScanWithOptions_MaxFiles(t *testing.T) {
 	dir := t.TempDir()
 	// Create 20 Go files, each producing at least one node
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		writeFile(t, dir, fmt.Sprintf("pkg%d/main.go", i), fmt.Sprintf(`package pkg%d
 import "fmt"
 var _ = fmt.Sprintf
@@ -203,7 +203,7 @@ var _ = fmt.Sprintf
 
 func TestScanWithOptions_MaxNodes(t *testing.T) {
 	dir := t.TempDir()
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		writeFile(t, dir, fmt.Sprintf("pkg%d/main.go", i), fmt.Sprintf(`package pkg%d
 import "fmt"
 var _ = fmt.Sprintf
@@ -403,7 +403,7 @@ func main() { fmt.Println("hi") }
 func TestScanWithOptions_ParallelWorkers(t *testing.T) {
 	dir := t.TempDir()
 	// Create 50 Go files, each with a unique package and import
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		writeFile(t, dir, fmt.Sprintf("pkg%d/main.go", i), fmt.Sprintf(`package pkg%d
 import "fmt"
 var _ = fmt.Sprintf
@@ -426,7 +426,7 @@ var _ = fmt.Sprintf
 
 func TestScanWithOptions_ParallelCancellation(t *testing.T) {
 	dir := t.TempDir()
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		writeFile(t, dir, fmt.Sprintf("pkg%d/main.go", i), fmt.Sprintf(`package pkg%d
 import "fmt"
 var _ = fmt.Sprintf

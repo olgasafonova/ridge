@@ -206,10 +206,10 @@ func loadModule(dir string) Module {
 	if err != nil {
 		return Module{}
 	}
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "module ") {
-			return Module{Path: strings.TrimSpace(strings.TrimPrefix(line, "module "))}
+		if after, ok := strings.CutPrefix(line, "module "); ok {
+			return Module{Path: strings.TrimSpace(after)}
 		}
 	}
 	return Module{}

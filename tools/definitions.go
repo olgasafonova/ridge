@@ -28,11 +28,6 @@ type ToolSpec struct {
 	OpenWorld   bool // false for every current tool: local files and local git only
 }
 
-// ptr creates a pointer to a value.
-func ptr[T any](v T) *T {
-	return &v
-}
-
 // AllTools defines the MCP tools for code-to-arch analysis. The expected
 // count is asserted in definitions_test.go; keep that test in sync when
 // adding or removing tools.

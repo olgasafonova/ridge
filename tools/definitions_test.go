@@ -92,7 +92,7 @@ func TestToolMethodsAreUnique(t *testing.T) {
 // contract that matters is that each call returns a pointer to its own
 // copy, so no two annotations alias the same bool.
 func TestPtrReturnsDistinctCopies(t *testing.T) {
-	a, b := ptr(true), ptr(true)
+	a, b := new(true), new(true)
 	if a == nil || *a != true {
 		t.Fatalf("ptr(true) = %v, want pointer to true", a)
 	}
