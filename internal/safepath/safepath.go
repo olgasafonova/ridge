@@ -50,7 +50,7 @@ func AllowedDirs() ([]string, bool) {
 		return nil, false
 	}
 	var dirs []string
-	for _, entry := range strings.Split(raw, string(os.PathListSeparator)) {
+	for entry := range strings.SplitSeq(raw, string(os.PathListSeparator)) {
 		entry = strings.TrimSpace(entry)
 		if entry == "" {
 			continue

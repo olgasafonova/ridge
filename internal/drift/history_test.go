@@ -40,7 +40,7 @@ func initHistoryRepo(t *testing.T, count int) string {
 	run("init")
 	run("checkout", "-b", "main")
 
-	for i := 0; i < count; i++ {
+	for i := range count {
 		fname := filepath.Join(dir, "file"+string(rune('a'+i))+".go")
 		if err := os.WriteFile(fname, []byte("package main\n"), 0644); err != nil {
 			t.Fatal(err)

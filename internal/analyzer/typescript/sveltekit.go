@@ -2,6 +2,7 @@ package typescript
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -88,9 +89,7 @@ func (s *svelteKitEndpoints) add(method, name string, line int, extra map[string
 		"line":      fmt.Sprintf("%d", line),
 		"framework": "sveltekit",
 	}
-	for k, v := range extra {
-		props[k] = v
-	}
+	maps.Copy(props, extra)
 	s.nodes = append(s.nodes, &model.Node{
 		ID:         id,
 		Name:       name,

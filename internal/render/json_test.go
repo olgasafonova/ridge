@@ -48,7 +48,7 @@ func TestJSON_Parseable(t *testing.T) {
 
 	out := JSON(graph, Options{ViewLevel: ViewContainer})
 
-	var parsed map[string]interface{}
+	var parsed map[string]any
 	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
 		t.Fatalf("JSON output is not valid: %v", err)
 	}
@@ -66,7 +66,7 @@ func TestJSON_EmptyGraph(t *testing.T) {
 
 	out := JSON(graph, Options{ViewLevel: ViewContainer})
 
-	var parsed map[string]interface{}
+	var parsed map[string]any
 	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
 		t.Fatalf("empty graph JSON is not valid: %v", err)
 	}

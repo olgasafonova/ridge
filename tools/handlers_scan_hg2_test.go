@@ -10,10 +10,10 @@ import (
 // nodes and edges.
 func makeScanResult(nodes, edges int) *ArchScanResult {
 	res := &ArchScanResult{}
-	for i := 0; i < nodes; i++ {
+	for range nodes {
 		res.Nodes = append(res.Nodes, &model.Node{ID: "n"})
 	}
-	for i := 0; i < edges; i++ {
+	for range edges {
 		res.Edges = append(res.Edges, &model.Edge{Source: "a", Target: "b"})
 	}
 	return res

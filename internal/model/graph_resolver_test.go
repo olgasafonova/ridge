@@ -39,7 +39,7 @@ func TestResolvedEdges_AmbiguousTargetsResolveTheSameWayEveryRun(t *testing.T) {
 		"wikilink:2024/plan":                     "note:archive/2024/plan", // names part of the path
 		"wikilink:work/plan":                     "note:work/plan",         // names the whole path
 	}
-	for run := 0; run < 50; run++ {
+	for run := range 50 {
 		requireResolvedTargets(t, run, resolvedByLabel(build()), want)
 	}
 }
