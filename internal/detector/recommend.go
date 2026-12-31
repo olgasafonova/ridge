@@ -62,8 +62,8 @@ func weakestConfidence(levels ...string) string {
 	return worst
 }
 
-// RecommendArchitecture synthesizes findings from validation, metrics, and
-// explanation into prioritized, actionable architecture recommendations.
+// RecommendArchitecture synthesizes findings from validation and metrics into
+// prioritized, actionable architecture recommendations.
 // Each heuristic rule examines a specific risk surface. After collecting
 // all recommendations, priorities are boosted for high-fanin subjects
 // and nodes flagged by multiple rules.
@@ -71,7 +71,6 @@ func RecommendArchitecture(
 	graph *model.ArchGraph,
 	violations []Violation,
 	metrics *Metrics,
-	explanation *Explanation,
 ) []Recommendation {
 	var recs []Recommendation
 

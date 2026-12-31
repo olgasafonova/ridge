@@ -78,6 +78,11 @@ change tool arguments or result fields.
   `timeout_secs` did not hold on a large tree. The search now shares
   `timeout_secs` with the scan. When the scan uses it up, the topology is
   "unknown".
+- `arch_boundaries`, `arch_explain` and `arch_recommend` ignored `timeout_secs`
+  while they searched for service boundaries. In the first two the search now
+  runs beside the scan with the same limit. When it is cut, `scan_warning` says
+  so and there is no topology verdict. `arch_recommend` no longer searches,
+  because no recommendation uses the boundaries.
 - `arch_scan` with `paths` added the other repos to the cached graph of the
   first one, so for 5 minutes a scan of the first repo alone returned them all.
 - MCP calls with only a `repo` alias were refused in all 16 tools that take one,

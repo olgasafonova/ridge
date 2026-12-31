@@ -19,10 +19,10 @@ func buildGraph(nodes []*model.Node, edges []*model.Edge) *model.ArchGraph {
 	return g
 }
 
-// recommend runs the full pipeline on g: validation, metrics and
-// explanation feed RecommendArchitecture.
+// recommend runs the full pipeline on g: validation and metrics feed
+// RecommendArchitecture.
 func recommend(g *model.ArchGraph) []Recommendation {
-	return RecommendArchitecture(g, ValidateGraph(g, nil), ComputeMetrics(g), ExplainArchitecture(g, nil))
+	return RecommendArchitecture(g, ValidateGraph(g, nil), ComputeMetrics(g))
 }
 
 // recFor returns the first recommendation of a category whose subject
