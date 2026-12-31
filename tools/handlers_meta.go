@@ -138,13 +138,15 @@ func (h *HandlerRegistry) archExplain(ctx context.Context, args ArchExplainArgs)
 		return nil, err
 	}
 
-	graph, partial, err := h.scanPath(ctx, path, alias, args.ScanControl)
+	found, err := h.scanAndSearch(ctx, path, alias, args.ScanControl)
 	if err != nil {
-		return nil, fmt.Errorf("scanning codebase: %w", err)
+		return nil, err
+	}
+	if found.scanErr != nil {
+		return nil, fmt.Errorf("scanning codebase: %w", found.scanErr)
 	}
 
-	boundaries, _ := detector.DetectBoundaries(path)
-	explanation := detector.ExplainArchitecture(graph, boundaries)
+	explanation := detector.ExplainArchitecture(found.graph, found.boundaries)
 
 	// Build evidence from patterns, decisions, and risks
 	var evidence []string
@@ -162,7 +164,7 @@ func (h *HandlerRegistry) archExplain(ctx context.Context, args ArchExplainArgs)
 	return &ArchExplainResult{
 		Explanation: explanation.Summary,
 		Evidence:    evidence,
-		PartialScan: partial,
+		PartialScan: found.partial,
 	}, nil
 }
 
@@ -201,10 +203,8 @@ func (h *HandlerRegistry) archRecommend(ctx context.Context, args ArchRecommendA
 	customRules, _ := h.loadCustomRules(path)
 	violations := detector.ValidateGraph(graph, customRules)
 	metrics := detector.ComputeMetrics(graph)
-	boundaries, _ := detector.DetectBoundaries(path)
-	explanation := detector.ExplainArchitecture(graph, boundaries)
 
-	recs := detector.RecommendArchitecture(graph, violations, metrics, explanation)
+	recs := detector.RecommendArchitecture(graph, violations, metrics)
 	recs = filterRecommendations(recs, args.Focus)
 
 	if recs == nil {

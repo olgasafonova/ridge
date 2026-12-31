@@ -114,24 +114,25 @@ func (h *HandlerRegistry) archBoundaries(ctx context.Context, args ArchBoundarie
 		return nil, err
 	}
 
-	result, err := detector.DetectBoundaries(path)
+	found, err := h.scanAndSearch(ctx, path, alias, args.ScanControl)
 	if err != nil {
-		return nil, fmt.Errorf("detecting boundaries: %w", err)
+		return nil, err
 	}
 
 	// Best-effort scan for graph-derived evidence. Boundary detection itself
 	// is marker-based and must keep working when a scan cannot (unsupported
 	// language mix, scan limits), so a scan failure degrades to nil signals
 	// instead of failing the tool.
-	var graphSignals *detector.GraphSignals
-	graph, partial, scanErr := h.scanPath(ctx, path, alias, args.ScanControl)
-	if scanErr == nil {
-		graphSignals = detector.ComputeGraphSignals(result.Boundaries, graph)
-	} else {
+	if found.scanErr != nil {
 		h.logger.Warn("arch_boundaries: scan for graph signals failed; returning marker evidence only",
-			"path", path, "error", scanErr)
+			"path", path, "error", found.scanErr)
 	}
 
+	result := found.boundaries
+	if result == nil {
+		return unknownBoundaries(found.partial), nil
+	}
+	graphSignals := detector.ComputeGraphSignals(result.Boundaries, found.graph)
 	boundaries := toBoundaryInfos(result.Boundaries)
 
 	return &ArchBoundariesResult{
@@ -142,8 +143,21 @@ func (h *HandlerRegistry) archBoundaries(ctx context.Context, args ArchBoundarie
 		Reason:       result.Reason,
 		Ambiguous:    result.Ambiguous,
 		Summary:      boundariesSummary(result, len(boundaries), graphSignals),
-		PartialScan:  partial,
+		PartialScan:  found.partial,
 	}, nil
+}
+
+// unknownBoundaries is the result when the search ran out of time. The signals
+// stay at zero, because the counts from part of a tree would look like evidence.
+func unknownBoundaries(partial PartialScan) *ArchBoundariesResult {
+	return &ArchBoundariesResult{
+		Topology:    string(model.TopologyUnknown),
+		Boundaries:  []BoundaryInfo{},
+		Reason:      searchCutReason,
+		Ambiguous:   true,
+		Summary:     "No topology: " + searchCutReason,
+		PartialScan: partial,
+	}
 }
 
 // toBoundaryInfos converts detector boundaries to their response shape.
