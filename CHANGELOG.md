@@ -83,6 +83,10 @@ change tool arguments or result fields.
   runs beside the scan with the same limit. When it is cut, `scan_warning` says
   so and there is no topology verdict. `arch_recommend` no longer searches,
   because no recommendation uses the boundaries.
+- `arch_validate` and `arch_recommend` ignored `timeout_secs` while they looked
+  for `go.mod` and `tsconfig.json` files. In `arch_validate` that check now runs
+  beside the scan with the same limit, and is listed in `unchecked` when it is
+  cut. `arch_recommend` no longer runs it, because no recommendation uses it.
 - A call that the client cancelled left its cut scan in the cache, so for 5
   minutes other calls on the same path could return a few nodes or none. With a
   repo alias it also overwrote the counts in the registry. A scan that the

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"golang.org/x/sync/errgroup"
 
@@ -56,13 +57,21 @@ func (h *HandlerRegistry) archValidate(ctx context.Context, args ArchValidateArg
 		return nil, err
 	}
 
-	scanned, err := h.cachedScan(ctx, path, alias, args.toScanOptions())
+	// Side by side, so each has the whole time limit (see scanAndSearch).
+	var (
+		opts        = args.toScanOptions()
+		environment detector.ValidationReport
+		wg          sync.WaitGroup
+	)
+	wg.Go(func() { environment = h.checkConfigFiles(ctx, path, opts.Timeout) })
+	scanned, err := h.cachedScan(ctx, path, alias, opts)
+	wg.Wait()
 	if err != nil && !errors.Is(err, scanner.ErrLimitReached) {
 		return nil, fmt.Errorf("scanning codebase: %w", err)
 	}
 
 	customRules, unchecked := h.loadCustomRules(path)
-	report := detector.Validate(scanned.Graph, customRules)
+	report := detector.Validate(scanned.Graph, customRules, environment)
 	result, err := validateResult(args, path, report.Violations)
 	if err != nil {
 		return nil, err

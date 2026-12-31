@@ -1,6 +1,7 @@
 package detector
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -66,24 +67,33 @@ var envSkipDirs = map[string]bool{
 // Returns nil when rootPath is empty or not a readable directory (synthetic
 // graphs in tests, snapshots restored from JSON).
 func CheckEnvironment(rootPath string) []Violation {
-	return CheckEnvironmentReport(rootPath).Violations
+	report, _ := CheckEnvironmentReport(context.Background(), rootPath)
+	return report.Violations
 }
 
 // CheckEnvironmentReport is CheckEnvironment plus the config files it found
 // but could not check: an unreadable go.mod or a tsconfig.json that does not
 // parse. Those are reported as unchecked, never as violations, since parse
 // validity is the compiler's job; but a clean result must not hide them.
-func CheckEnvironmentReport(rootPath string) ValidationReport {
+//
+// Once ctx is done it stops and returns the error of ctx with the findings so
+// far. They hold without the rest, because each is about one config file.
+func CheckEnvironmentReport(ctx context.Context, rootPath string) (ValidationReport, error) {
 	if rootPath == "" {
-		return ValidationReport{}
+		return ValidationReport{}, nil
 	}
 	info, err := os.Stat(rootPath)
 	if err != nil || !info.IsDir() {
-		return ValidationReport{}
+		return ValidationReport{}, nil
 	}
 	c := &envChecker{root: rootPath}
-	_ = filepath.WalkDir(rootPath, c.visit)
-	return c.report
+	err = filepath.WalkDir(rootPath, func(path string, d fs.DirEntry, walkErr error) error {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		return c.visit(path, d, walkErr)
+	})
+	return c.report, err
 }
 
 // envChecker accumulates environment findings during the config-file walk.

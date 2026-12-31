@@ -29,14 +29,16 @@ type ValidationReport struct {
 	Unchecked  []Unchecked
 }
 
-// Validate runs every built-in and custom check and reports both what it
-// found and what it could not check.
-func Validate(graph *model.ArchGraph, customRules *RulesConfig) ValidationReport {
+// Validate runs every built-in and custom check on the graph and reports both
+// what it found and what it could not check. The report includes environment,
+// the outcome of CheckEnvironmentReport: that check walks the file system, so
+// the caller runs it, with its own time limit.
+func Validate(graph *model.ArchGraph, customRules *RulesConfig, environment ValidationReport) ValidationReport {
 	var report ValidationReport
 	report.Violations = append(report.Violations, checkCycles(graph)...)
 	report.Violations = append(report.Violations, checkOrphans(graph)...)
 	report.Violations = append(report.Violations, checkLayeringViolations(graph)...)
-	report.add(CheckEnvironmentReport(graph.RootPath))
+	report.add(environment)
 	if customRules != nil {
 		report.add(CheckCustomRulesReport(graph, customRules, graph.RootPath))
 	}
