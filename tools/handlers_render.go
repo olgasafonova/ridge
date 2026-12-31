@@ -71,7 +71,7 @@ func (h *HandlerRegistry) archGenerate(ctx context.Context, args ArchGenerateArg
 		return nil, err
 	}
 
-	graph, _, err := h.scanPath(ctx, path, alias, args.ScanControl)
+	graph, err := h.scanPath(ctx, path, alias, args.ScanControl)
 	if err != nil {
 		return nil, fmt.Errorf("scanning codebase: %w", err)
 	}

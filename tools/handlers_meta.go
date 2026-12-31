@@ -94,7 +94,7 @@ func (h *HandlerRegistry) archMetrics(ctx context.Context, args ArchMetricsArgs)
 		return nil, err
 	}
 
-	graph, _, err := h.scanPath(ctx, path, alias, args.ScanControl)
+	graph, err := h.scanPath(ctx, path, alias, args.ScanControl)
 	if err != nil {
 		return nil, fmt.Errorf("scanning codebase: %w", err)
 	}
@@ -133,7 +133,7 @@ func (h *HandlerRegistry) archExplain(ctx context.Context, args ArchExplainArgs)
 		return nil, err
 	}
 
-	graph, _, err := h.scanPath(ctx, path, alias, args.ScanControl)
+	graph, err := h.scanPath(ctx, path, alias, args.ScanControl)
 	if err != nil {
 		return nil, fmt.Errorf("scanning codebase: %w", err)
 	}
@@ -186,7 +186,7 @@ func (h *HandlerRegistry) archRecommend(ctx context.Context, args ArchRecommendA
 		return nil, err
 	}
 
-	graph, _, err := h.scanPath(ctx, path, alias, args.ScanControl)
+	graph, err := h.scanPath(ctx, path, alias, args.ScanControl)
 	if err != nil {
 		return nil, fmt.Errorf("scanning codebase: %w", err)
 	}

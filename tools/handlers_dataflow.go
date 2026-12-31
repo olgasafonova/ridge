@@ -36,7 +36,7 @@ func (h *HandlerRegistry) archDataflow(ctx context.Context, args ArchDataflowArg
 		return nil, err
 	}
 
-	graph, _, err := h.scanPath(ctx, path, alias, args.ScanControl)
+	graph, err := h.scanPath(ctx, path, alias, args.ScanControl)
 	if err != nil {
 		return nil, fmt.Errorf("scanning codebase: %w", err)
 	}
@@ -121,7 +121,7 @@ func (h *HandlerRegistry) archBoundaries(ctx context.Context, args ArchBoundarie
 	// language mix, scan limits), so a scan failure degrades to nil signals
 	// instead of failing the tool.
 	var graphSignals *detector.GraphSignals
-	if graph, _, scanErr := h.scanPath(ctx, path, alias, args.ScanControl); scanErr == nil {
+	if graph, scanErr := h.scanPath(ctx, path, alias, args.ScanControl); scanErr == nil {
 		graphSignals = detector.ComputeGraphSignals(result.Boundaries, graph)
 	} else {
 		h.logger.Warn("arch_boundaries: scan for graph signals failed; returning marker evidence only",
