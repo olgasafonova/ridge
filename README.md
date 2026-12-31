@@ -294,6 +294,8 @@ When a limit cuts a scan short, the result says so. `arch_scan` and `arch_focus`
 
 In `arch_history`, each commit has its own scan. A commit whose scan was cut has a `coverage` block, and its counts cover only the scanned part. A commit that could not be checked out or scanned has a `scan_error`. `changes_from_previous` is left out when the commit or the one before it was not scanned completely.
 
+`arch_drift` and `arch_drift_explain` still return the diff when a limit cuts one of the scans. `coverage.comparable` is then `false`, and `coverage.reasons` names the side that was cut.
+
 Sequential tool calls on the same path are cached for 5 minutes. A call with different scan parameters, `timeout_secs` included, scans again.
 
 ## Command-line scan

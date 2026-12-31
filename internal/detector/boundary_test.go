@@ -1,6 +1,8 @@
 package detector
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -286,5 +288,19 @@ func TestPnpmWorkspaceListsPackages_NotAFile(t *testing.T) {
 	}
 	if pnpmWorkspaceListsPackages(dir) {
 		t.Fatal("a folder with the file's name lists no packages")
+	}
+}
+
+// A walk that ran out of time returns no result, so a caller cannot take the
+// topology of half a tree for the real one.
+func TestDetectBoundariesContext_StopsWhenTimeIsUp(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "go.mod", "module example.com/app\ngo 1.22\n")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	result, err := DetectBoundariesContext(ctx, dir)
+	if !errors.Is(err, context.Canceled) || result != nil {
+		t.Errorf("want no result and the error of the context, got %+v and %v", result, err)
 	}
 }

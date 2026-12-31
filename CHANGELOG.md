@@ -67,6 +67,19 @@ change tool arguments or result fields.
   recommendations are the same, because none of them use the boundaries.
 - A scan cut by a short `timeout_secs` was returned from the cache after
   `timeout_secs` was raised. The timeout is now part of the cache key.
+- `arch_drift` and `arch_drift_explain` failed with "scan limit reached" when a
+  limit cut one of the two scans. They now return the diff, marked as not
+  directly comparable with the side that was cut.
+- `arch_history`, `arch_snapshot`, `arch_generate` with `format=json`, the text
+  of `arch_explain` and the scan info in the repo registry gave the topology as
+  "unknown" unless `arch_scan` had just run on the same path. They now give the
+  same topology as `arch_scan`.
+- `arch_scan` searched for the topology without a time limit, so a short
+  `timeout_secs` did not hold on a large tree. The search now shares
+  `timeout_secs` with the scan. When the scan uses it up, the topology is
+  "unknown".
+- `arch_scan` with `paths` added the other repos to the cached graph of the
+  first one, so for 5 minutes a scan of the first repo alone returned them all.
 
 ## [0.1.0] - 14-11-2026
 

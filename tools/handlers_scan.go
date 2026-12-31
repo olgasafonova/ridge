@@ -41,7 +41,7 @@ func (h *HandlerRegistry) cachedScan(ctx context.Context, path, alias string, op
 		opts.State = h.loadIncrementalState(alias, absPath)
 	}
 
-	result, err := h.scanner.ScanWithOptions(ctx, path, opts)
+	result, err := h.scanWithTopology(ctx, path, opts)
 	if err != nil && !errors.Is(err, scanner.ErrLimitReached) {
 		return nil, err
 	}
@@ -52,6 +52,26 @@ func (h *HandlerRegistry) cachedScan(ctx context.Context, path, alias string, op
 		h.persistIncrementalState(alias, result)
 	}
 
+	return result, err
+}
+
+// scanWithTopology scans path and sets the topology of the graph, which the
+// scanner itself leaves at unknown. The two share opts.Timeout, so the topology
+// also stays unknown when the scan has used up the time.
+// Returns the result even on ErrLimitReached, like the scanner.
+func (h *HandlerRegistry) scanWithTopology(ctx context.Context, path string, opts scanner.ScanOptions) (*scanner.ScanResult, error) {
+	if opts.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, opts.Timeout)
+		defer cancel()
+	}
+	result, err := h.scanner.ScanWithOptions(ctx, path, opts)
+	if err != nil && !errors.Is(err, scanner.ErrLimitReached) {
+		return nil, err
+	}
+	if boundaries, boundaryErr := detector.DetectBoundariesContext(ctx, path); boundaryErr == nil {
+		result.Graph.Topology = boundaries.Topology
+	}
 	return result, err
 }
 
@@ -186,12 +206,6 @@ func (h *HandlerRegistry) archScanSingle(ctx context.Context, args ArchScanArgs)
 	}
 	graph := result.Graph
 
-	// Detect topology from project structure
-	boundaries, bErr := detector.DetectBoundaries(path)
-	if bErr == nil {
-		graph.Topology = boundaries.Topology
-	}
-
 	res := &ArchScanResult{
 		RootPath:  graph.RootPath,
 		Topology:  string(graph.Topology),
@@ -238,7 +252,8 @@ func (h *HandlerRegistry) archScanMulti(ctx context.Context, args ArchScanArgs) 
 
 // scanAndMergePaths runs cachedScan on each path and merges all resulting
 // graphs into one. Returns the merged graph, whether any scan was truncated,
-// and aggregated stats.
+// and aggregated stats. The topology of the merged graph stays unknown: each
+// path has its own.
 func (h *HandlerRegistry) scanAndMergePaths(ctx context.Context, paths []string, opts scanner.ScanOptions) (*model.ArchGraph, bool, scanner.ScanStats, error) {
 	var (
 		merged     *model.ArchGraph
@@ -255,7 +270,7 @@ func (h *HandlerRegistry) scanAndMergePaths(ctx context.Context, paths []string,
 		}
 		truncated = truncated || result.Truncated
 		addScanStats(&totalStats, result.Stats)
-		merged = mergeOrAdopt(merged, result.Graph)
+		merged = mergeScanned(merged, result.Graph)
 	}
 	return merged, truncated, totalStats, nil
 }
@@ -333,11 +348,12 @@ func addScanStats(total *scanner.ScanStats, partial scanner.ScanStats) {
 	total.DurationMs += partial.DurationMs
 }
 
-// mergeOrAdopt returns next when accumulator is nil, otherwise merges next into
-// accumulator and returns the merged graph.
-func mergeOrAdopt(accumulator, next *model.ArchGraph) *model.ArchGraph {
+// mergeScanned merges next into accumulator and returns the merged graph. When
+// accumulator is nil it starts a new graph with the root path of next, because
+// next belongs to the scan cache and must not take in the nodes of other paths.
+func mergeScanned(accumulator, next *model.ArchGraph) *model.ArchGraph {
 	if accumulator == nil {
-		return next
+		accumulator = model.NewGraph(next.RootPath)
 	}
 	accumulator.Merge(next)
 	return accumulator

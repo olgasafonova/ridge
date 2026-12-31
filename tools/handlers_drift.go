@@ -106,18 +106,19 @@ func (h *HandlerRegistry) archDrift(ctx context.Context, args ArchDriftArgs) (*m
 
 // checkoutAndScan checks out a git ref into a worktree and scans it with the
 // ref's scan options, returning the full result so the caller can report the
-// scan's coverage beside the diff. Both refs of a drift get the same options, so the two
-// graphs stay comparable. The returned cleanup must be deferred by the
-// caller. The worktree is transient (removed by cleanup), so the drift tools
-// stay readOnlyHint=true. role is used in error messages ("base" / "head") so failures point
-// at the right argument.
+// scan's coverage beside the diff. A scan that stopped at a limit is not an
+// error: its coverage marks the diff as not directly comparable. Both refs of a
+// drift get the same options, so the two graphs stay comparable. The returned
+// cleanup must be deferred by the caller. The worktree is transient (removed by
+// cleanup), so the drift tools stay readOnlyHint=true. role is used in error
+// messages ("base" / "head") so failures point at the right argument.
 func (h *HandlerRegistry) checkoutAndScan(ctx context.Context, ref commitScan, role string) (*scanner.ScanResult, func(), error) {
 	worktree, cleanup, err := drift.CheckoutRef(ctx, ref.repoPath, ref.hash)
 	if err != nil {
 		return nil, nil, fmt.Errorf("checking out %s ref %s: %w", role, ref.hash, err)
 	}
 	scanned, err := h.scanner.ScanWithOptions(ctx, worktree, ref.opts)
-	if err != nil {
+	if err != nil && !errors.Is(err, scanner.ErrLimitReached) {
 		cleanup()
 		return nil, nil, fmt.Errorf("scanning %s ref: %w", role, err)
 	}
