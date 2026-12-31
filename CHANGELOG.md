@@ -80,6 +80,10 @@ change tool arguments or result fields.
   "unknown".
 - `arch_scan` with `paths` added the other repos to the cached graph of the
   first one, so for 5 minutes a scan of the first repo alone returned them all.
+- MCP calls with only a `repo` alias were refused in all 16 tools that take one,
+  and so was `arch_scan` with only `paths`: the input schema required `path`. It
+  is now optional. A call that names no codebase still fails, with "either path
+  or repo is required".
 
 ## [0.1.0] - 14-11-2026
 

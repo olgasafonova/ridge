@@ -140,7 +140,7 @@ func (h *HandlerRegistry) scanPath(ctx context.Context, path, alias string, sc S
 
 // ArchScanArgs are the arguments for arch_scan.
 type ArchScanArgs struct {
-	Path           string   `json:"path" jsonschema:"Absolute filesystem path to the codebase to analyze. Supply either path or repo; path takes precedence when both are set."`
+	Path           string   `json:"path,omitempty" jsonschema:"Absolute filesystem path to the codebase to analyze. Supply either path or repo; path takes precedence when both are set."`
 	Paths          []string `json:"paths,omitempty" jsonschema:"Scan several codebase roots in one call and merge them into a single graph. Use instead of path for a multi-repo or monorepo view."`
 	Repo           string   `json:"repo,omitempty" jsonschema:"Alias of a codebase previously registered with arch_registry_add, used instead of path. Supply either path or repo; path takes precedence when both are set."`
 	Detail         string   `json:"detail,omitempty" jsonschema:"Response depth: summary (counts and topology only; the default) or full (also emits the node and edge lists)."`             // "summary" (default) or "full"
@@ -330,7 +330,7 @@ func clipFullDetail(res *ArchScanResult, limit int) {
 
 // ArchFocusArgs are the arguments for arch_focus.
 type ArchFocusArgs struct {
-	Path string `json:"path" jsonschema:"Absolute filesystem path to the codebase to analyze. Supply either path or repo; path takes precedence when both are set."`
+	Path string `json:"path,omitempty" jsonschema:"Absolute filesystem path to the codebase to analyze. Supply either path or repo; path takes precedence when both are set."`
 	Repo string `json:"repo,omitempty" jsonschema:"Alias of a codebase previously registered with arch_registry_add, used instead of path. Supply either path or repo; path takes precedence when both are set."`
 	ScanControl
 }

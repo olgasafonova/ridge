@@ -18,7 +18,7 @@ import (
 
 // ArchGenerateArgs are the arguments for arch_generate.
 type ArchGenerateArgs struct {
-	Path           string   `json:"path" jsonschema:"Absolute filesystem path to the codebase to analyze. Supply either path or repo; path takes precedence when both are set."`
+	Path           string   `json:"path,omitempty" jsonschema:"Absolute filesystem path to the codebase to analyze. Supply either path or repo; path takes precedence when both are set."`
 	Repo           string   `json:"repo,omitempty" jsonschema:"Alias of a codebase previously registered with arch_registry_add, used instead of path. Supply either path or repo; path takes precedence when both are set."`
 	Format         string   `json:"format,omitempty" jsonschema:"Diagram output format: mermaid (default), plantuml, c4, structurizr, json, drawio, excalidraw, html, or forcegraph."`
 	ViewLevel      string   `json:"view_level,omitempty" jsonschema:"Abstraction level: system (service overview), container (services, databases and queues; the default), or component (internal packages and modules). HTML output defaults to component instead, because container renders near-empty for Go MCP servers."`

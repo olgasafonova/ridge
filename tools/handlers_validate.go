@@ -22,7 +22,7 @@ import (
 // =============================================================================
 
 type ArchValidateArgs struct {
-	Path string `json:"path" jsonschema:"Absolute filesystem path to the codebase to analyze. Supply either path or repo; path takes precedence when both are set."`
+	Path string `json:"path,omitempty" jsonschema:"Absolute filesystem path to the codebase to analyze. Supply either path or repo; path takes precedence when both are set."`
 	Repo string `json:"repo,omitempty" jsonschema:"Alias of a codebase previously registered with arch_registry_add, used instead of path. Supply either path or repo; path takes precedence when both are set."`
 	// Baseline selects the known-violations ratchet mode: "" (off),
 	// "write" (save current violations as the accepted baseline), or
@@ -205,7 +205,7 @@ func checkValidateBaseline(file string, detected []detector.Violation) (*ArchVal
 // =============================================================================
 
 type ArchHistoryArgs struct {
-	Path  string `json:"path" jsonschema:"Absolute filesystem path to the codebase to analyze. Supply either path or repo; path takes precedence when both are set."`
+	Path  string `json:"path,omitempty" jsonschema:"Absolute filesystem path to the codebase to analyze. Supply either path or repo; path takes precedence when both are set."`
 	Repo  string `json:"repo,omitempty" jsonschema:"Alias of a codebase previously registered with arch_registry_add, used instead of path. Supply either path or repo; path takes precedence when both are set."`
 	Limit int    `json:"limit,omitempty" jsonschema:"Number of commits to analyze, most recent first. Defaults to 10 when unset; capped at 20."`
 	ScanControl
