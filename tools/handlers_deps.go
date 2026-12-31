@@ -28,6 +28,7 @@ type ArchDependenciesResult struct {
 	Internal       []string `json:"internal"`
 	External       []string `json:"external"`
 	Infrastructure []string `json:"infrastructure"`
+	PartialScan
 }
 
 func (h *HandlerRegistry) archDependencies(ctx context.Context, args ArchDependenciesArgs) (*ArchDependenciesResult, error) {
@@ -39,7 +40,7 @@ func (h *HandlerRegistry) archDependencies(ctx context.Context, args ArchDepende
 		return nil, err
 	}
 
-	graph, err := h.scanPath(ctx, path, alias, args.ScanControl)
+	graph, partial, err := h.scanPath(ctx, path, alias, args.ScanControl)
 	if err != nil {
 		return nil, fmt.Errorf("scanning codebase: %w", err)
 	}
@@ -51,6 +52,7 @@ func (h *HandlerRegistry) archDependencies(ctx context.Context, args ArchDepende
 		Internal:       ensureSlice(internal),
 		External:       ensureSlice(external),
 		Infrastructure: ensureSlice(infra),
+		PartialScan:    partial,
 	}, nil
 }
 
@@ -148,6 +150,7 @@ type ArchBlastRadiusResult struct {
 	Total       int                         `json:"total"`
 	MaxDepthHit bool                        `json:"max_depth_hit"`
 	Dependents  []detector.BlastRadiusEntry `json:"dependents"`
+	PartialScan
 }
 
 func (h *HandlerRegistry) archBlastRadius(ctx context.Context, args ArchBlastRadiusArgs) (*ArchBlastRadiusResult, error) {
@@ -163,14 +166,14 @@ func (h *HandlerRegistry) archBlastRadius(ctx context.Context, args ArchBlastRad
 		return nil, err
 	}
 
-	graph, err := h.scanPath(ctx, path, alias, args.ScanControl)
+	graph, partial, err := h.scanPath(ctx, path, alias, args.ScanControl)
 	if err != nil {
 		return nil, fmt.Errorf("scanning codebase: %w", err)
 	}
 
 	targetID, ok := detector.ResolveTargetToID(graph, args.Target)
 	if !ok {
-		return nil, fmt.Errorf("target %q not found in scanned graph (run arch_scan to list available node IDs and paths)", args.Target)
+		return nil, targetNotFound(args.Target, partial)
 	}
 
 	res := detector.ComputeBlastRadius(graph, targetID, args.MaxDepth)
@@ -185,7 +188,17 @@ func (h *HandlerRegistry) archBlastRadius(ctx context.Context, args ArchBlastRad
 		Total:       res.Total,
 		MaxDepthHit: res.MaxDepthHit,
 		Dependents:  res.Dependents,
+		PartialScan: partial,
 	}, nil
+}
+
+// targetNotFound says whether the target is missing from the whole graph or
+// only from the part that was scanned before a limit was hit.
+func targetNotFound(target string, partial PartialScan) error {
+	if partial.ScanWarning != "" {
+		return fmt.Errorf("target %q not found in the part that was scanned. %s", target, partial.ScanWarning)
+	}
+	return fmt.Errorf("target %q not found in scanned graph (run arch_scan to list available node IDs and paths)", target)
 }
 
 // =============================================================================

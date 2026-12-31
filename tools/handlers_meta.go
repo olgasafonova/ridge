@@ -83,6 +83,7 @@ type ArchMetricsArgs struct {
 type ArchMetricsResult struct {
 	*detector.Metrics
 	Summary string `json:"summary"`
+	PartialScan
 }
 
 func (h *HandlerRegistry) archMetrics(ctx context.Context, args ArchMetricsArgs) (*ArchMetricsResult, error) {
@@ -94,7 +95,7 @@ func (h *HandlerRegistry) archMetrics(ctx context.Context, args ArchMetricsArgs)
 		return nil, err
 	}
 
-	graph, err := h.scanPath(ctx, path, alias, args.ScanControl)
+	graph, partial, err := h.scanPath(ctx, path, alias, args.ScanControl)
 	if err != nil {
 		return nil, fmt.Errorf("scanning codebase: %w", err)
 	}
@@ -105,6 +106,7 @@ func (h *HandlerRegistry) archMetrics(ctx context.Context, args ArchMetricsArgs)
 		Metrics: metrics,
 		Summary: fmt.Sprintf("Analyzed %d components: avg coupling %.1f, avg instability %.2f, max depth %d",
 			graph.NodeCount(), metrics.AvgCoupling, metrics.AvgInstability, metrics.MaxDepth),
+		PartialScan: partial,
 	}, nil
 }
 
@@ -122,6 +124,7 @@ type ArchExplainArgs struct {
 type ArchExplainResult struct {
 	Explanation string   `json:"explanation"`
 	Evidence    []string `json:"evidence"`
+	PartialScan
 }
 
 func (h *HandlerRegistry) archExplain(ctx context.Context, args ArchExplainArgs) (*ArchExplainResult, error) {
@@ -133,7 +136,7 @@ func (h *HandlerRegistry) archExplain(ctx context.Context, args ArchExplainArgs)
 		return nil, err
 	}
 
-	graph, err := h.scanPath(ctx, path, alias, args.ScanControl)
+	graph, partial, err := h.scanPath(ctx, path, alias, args.ScanControl)
 	if err != nil {
 		return nil, fmt.Errorf("scanning codebase: %w", err)
 	}
@@ -157,6 +160,7 @@ func (h *HandlerRegistry) archExplain(ctx context.Context, args ArchExplainArgs)
 	return &ArchExplainResult{
 		Explanation: explanation.Summary,
 		Evidence:    evidence,
+		PartialScan: partial,
 	}, nil
 }
 
@@ -175,6 +179,7 @@ type ArchRecommendResult struct {
 	Recommendations []detector.Recommendation `json:"recommendations"`
 	Summary         string                    `json:"summary"`
 	MetricsSnapshot *detector.Metrics         `json:"metrics_snapshot"`
+	PartialScan
 }
 
 func (h *HandlerRegistry) archRecommend(ctx context.Context, args ArchRecommendArgs) (*ArchRecommendResult, error) {
@@ -186,7 +191,7 @@ func (h *HandlerRegistry) archRecommend(ctx context.Context, args ArchRecommendA
 		return nil, err
 	}
 
-	graph, err := h.scanPath(ctx, path, alias, args.ScanControl)
+	graph, partial, err := h.scanPath(ctx, path, alias, args.ScanControl)
 	if err != nil {
 		return nil, fmt.Errorf("scanning codebase: %w", err)
 	}
@@ -208,6 +213,7 @@ func (h *HandlerRegistry) archRecommend(ctx context.Context, args ArchRecommendA
 		Recommendations: recs,
 		Summary:         fmt.Sprintf("Generated %d recommendations for %s", len(recs), path),
 		MetricsSnapshot: metrics,
+		PartialScan:     partial,
 	}, nil
 }
 

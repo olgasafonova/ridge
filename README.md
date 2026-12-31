@@ -290,7 +290,9 @@ All scan tools accept optional parameters for handling large codebases:
 
 `arch_drift`, `arch_drift_explain` and `arch_history` take the same parameters and apply them to every ref or commit they scan, so the graphs they compare stay comparable.
 
-Partial results include a `truncated: true` flag so you know the graph is incomplete. Sequential tool calls on the same path are cached for 30 seconds.
+When a limit cuts a scan short, the result says so. `arch_scan` and `arch_focus` set `truncated: true`. `arch_dependencies`, `arch_blast_radius`, `arch_dataflow`, `arch_boundaries`, `arch_explain`, `arch_metrics`, `arch_recommend` and `arch_generate` add a `scan_warning` and a `coverage` block with `truncated: true`. In `arch_generate`, the separate top-level `truncated` means the diagram was cut to `max_chars`.
+
+Sequential tool calls on the same path are cached for 30 seconds.
 
 ## Command-line scan
 

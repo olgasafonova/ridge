@@ -41,7 +41,8 @@ type ArchGenerateResult struct {
 	Summary     string   `json:"summary"`
 	PrunedNodes []string `json:"pruned_nodes,omitempty"`
 	Notes       []string `json:"notes,omitempty"`
-	// Truncated is true when Diagram was cut to the max_chars limit.
+	// Truncated is true when Diagram was cut to the max_chars limit. A scan
+	// that was cut short is reported by PartialScan instead.
 	Truncated bool `json:"truncated,omitempty"`
 	// TotalChars is the length of the full rendered diagram in characters,
 	// before any cut. It equals len(Diagram) in characters when Truncated
@@ -50,6 +51,7 @@ type ArchGenerateResult struct {
 	// Readback lists kept and dropped nodes, edges per node and entry
 	// points. It describes the whole diagram even when Truncated is true.
 	Readback *DiagramReadback `json:"readback"`
+	PartialScan
 }
 
 // DefaultMaxChars is the diagram length arch_generate returns when the caller
@@ -71,7 +73,7 @@ func (h *HandlerRegistry) archGenerate(ctx context.Context, args ArchGenerateArg
 		return nil, err
 	}
 
-	graph, err := h.scanPath(ctx, path, alias, args.ScanControl)
+	graph, partial, err := h.scanPath(ctx, path, alias, args.ScanControl)
 	if err != nil {
 		return nil, fmt.Errorf("scanning codebase: %w", err)
 	}
@@ -93,6 +95,7 @@ func (h *HandlerRegistry) archGenerate(ctx context.Context, args ArchGenerateArg
 		PrunedNodes: prunedNodes,
 		Notes:       notes,
 		Readback:    buildReadback(graph, opts, args.Select),
+		PartialScan: partial,
 	}
 	applyCharLimit(res, args.MaxChars)
 	return res, nil
