@@ -294,6 +294,8 @@ When a limit cuts a scan short, the result says so. `arch_scan` and `arch_focus`
 
 `arch_boundaries` and `arch_explain` also search the folder tree for service boundaries. The search runs beside the scan with the same `timeout_secs`. When it runs out of time, `scan_warning` says so and there is no topology verdict. `skip_dirs` does not shorten this search.
 
+`arch_validate` checks the `go.mod` and `tsconfig.json` files beside the scan, also within `timeout_secs`. When that check runs out of time, it is listed in `unchecked`, and the violations it had already found stay in the result.
+
 In `arch_history`, each commit has its own scan. A commit whose scan was cut has a `coverage` block, and its counts cover only the scanned part. A commit that could not be checked out or scanned has a `scan_error`. `changes_from_previous` is left out when the commit or the one before it was not scanned completely.
 
 `arch_drift` and `arch_drift_explain` still return the diff when a limit cuts one of the scans. `coverage.comparable` is then `false`, and `coverage.reasons` names the side that was cut.

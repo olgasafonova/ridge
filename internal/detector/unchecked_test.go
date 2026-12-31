@@ -1,6 +1,8 @@
 package detector
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -10,13 +12,53 @@ import (
 	"github.com/olgasafonova/ridge/internal/model"
 )
 
+// environmentReport runs the environment check without a time limit.
+func environmentReport(t *testing.T, repo string) ValidationReport {
+	t.Helper()
+	report, err := CheckEnvironmentReport(t.Context(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report
+}
+
+// endsAfter is a context whose time is up after a number of looks at it.
+type endsAfter struct {
+	context.Context
+	looks int
+}
+
+func (c *endsAfter) Err() error {
+	if c.looks == 0 {
+		return context.DeadlineExceeded
+	}
+	c.looks--
+	return nil
+}
+
+// The walk looks at the time once per entry: the root, a, a/go.mod, and then b.
+func TestCheckEnvironmentReport_KeepsWhatItFoundBeforeTheTimeWasUp(t *testing.T) {
+	repo := t.TempDir()
+	for _, dir := range []string{"a", "b"} {
+		writeFile(t, repo, dir+"/go.mod", "module example.com/"+dir+"\n\nreplace example.com/x => ./missing\n")
+	}
+
+	report, err := CheckEnvironmentReport(&endsAfter{Context: t.Context(), looks: 3}, repo)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("want the error of the context, got %v", err)
+	}
+	if len(report.Violations) != 1 || !strings.HasPrefix(report.Violations[0].Subject, "a/go.mod") {
+		t.Errorf("want only the finding in a/go.mod, got %+v", report.Violations)
+	}
+}
+
 // A tsconfig.json that does not parse is still not a violation, but its path
 // checks did not run, and the report has to say so.
 func TestCheckEnvironmentReport_UnparsableTSConfigIsUnchecked(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "web/tsconfig.json", `{"compilerOptions": {"baseUrl": `)
 
-	report := CheckEnvironmentReport(repo)
+	report := environmentReport(t, repo)
 	if len(report.Violations) != 0 {
 		t.Errorf("a parse failure is not a violation, got %+v", report.Violations)
 	}
@@ -34,14 +76,14 @@ func TestCheckEnvironmentReport_UnreadableGoModIsUnchecked(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(repo, "go.mod"), 0o644) })
 
-	assertOneUnchecked(t, CheckEnvironmentReport(repo).Unchecked, Unchecked{Check: "go_mod_replace_target_missing", Subject: "go.mod", Reason: "could not read go.mod"})
+	assertOneUnchecked(t, environmentReport(t, repo).Unchecked, Unchecked{Check: "go_mod_replace_target_missing", Subject: "go.mod", Reason: "could not read go.mod"})
 }
 
 // A parsable tsconfig with nothing wrong leaves nothing unchecked.
 func TestCheckEnvironmentReport_CleanConfigHasNoUnchecked(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "tsconfig.json", `{"compilerOptions": {}}`)
-	if got := CheckEnvironmentReport(repo).Unchecked; len(got) != 0 {
+	if got := environmentReport(t, repo).Unchecked; len(got) != 0 {
 		t.Errorf("want nothing unchecked, got %v", got)
 	}
 }

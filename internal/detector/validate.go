@@ -17,10 +17,10 @@ type Violation struct {
 }
 
 // ValidateGraph checks the graph against built-in and custom architecture
-// rules and returns the violations. Use Validate to also learn which checks
-// could not run.
+// rules and returns the violations. It reads no files. Use Validate to also
+// learn which checks could not run, and to include the environment check.
 func ValidateGraph(graph *model.ArchGraph, customRules *RulesConfig) []Violation {
-	return Validate(graph, customRules).Violations
+	return Validate(graph, customRules, ValidationReport{}).Violations
 }
 
 // checkCycles detects circular dependencies.

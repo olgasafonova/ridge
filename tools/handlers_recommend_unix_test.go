@@ -9,13 +9,17 @@ import (
 	"time"
 )
 
-// setSearchTrap puts a named pipe called pnpm-workspace.yaml in dir. The
-// recommendations do not show whether a tool searched a folder for service
-// boundaries, but the search opens that file, and whoever opens the pipe waits
-// for a writer that never comes.
-func setSearchTrap(t *testing.T, dir string) {
+// The recommendations do not show which files a tool read, so these tests put a
+// trap in the folder: a named pipe with the name of a file that a search opens.
+// Whoever opens the pipe waits for a writer that never comes.
+const (
+	boundaryTrap = "pnpm-workspace.yaml" // opened by the search for service boundaries
+	configTrap   = "tsconfig.json"       // opened by the config check of arch_validate
+)
+
+func setTrap(t *testing.T, dir, name string) {
 	t.Helper()
-	if err := syscall.Mkfifo(filepath.Join(dir, "pnpm-workspace.yaml"), 0o600); err != nil {
+	if err := syscall.Mkfifo(filepath.Join(dir, name), 0o600); err != nil {
 		t.Skipf("cannot create a named pipe here: %v", err)
 	}
 }
@@ -45,22 +49,27 @@ func TestArchRecommend_ByAliasStaysOutOfTheWorkingDirectory(t *testing.T) {
 	failOn(t, err)
 
 	workDir := t.TempDir()
-	setSearchTrap(t, workDir)
+	setTrap(t, workDir, boundaryTrap)
 	t.Chdir(workDir)
 
 	recommendOrFail(t, h, ArchRecommendArgs{Repo: "five"},
 		"arch_recommend read the working directory instead of the registered repo")
 }
 
-// No recommendation uses the service boundaries, so arch_recommend does not
-// search for them. The scan does, for the topology, so the first call puts the
-// scan in the cache before the trap is set.
-func TestArchRecommend_DoesNotSearchForBoundaries(t *testing.T) {
-	h := NewHandlerRegistry(testLogger())
-	args := ArchRecommendArgs{Path: writeFivePackages(t)}
-	_, err := h.archRecommend(t.Context(), args)
-	failOn(t, err)
+// No recommendation uses the service boundaries or the config check, so
+// arch_recommend does not walk the tree for them. The scan does search for
+// boundaries, so the first call puts it in the cache before the trap is set.
+func TestArchRecommend_ReadsNothingBesideTheScan(t *testing.T) {
+	for _, trap := range []string{boundaryTrap, configTrap} {
+		t.Run(trap, func(t *testing.T) {
+			t.Parallel()
+			h := NewHandlerRegistry(testLogger())
+			args := ArchRecommendArgs{Path: writeFivePackages(t)}
+			_, err := h.archRecommend(t.Context(), args)
+			failOn(t, err)
 
-	setSearchTrap(t, args.Path)
-	recommendOrFail(t, h, args, "arch_recommend searched for service boundaries")
+			setTrap(t, args.Path, trap)
+			recommendOrFail(t, h, args, "arch_recommend opened "+trap+" after the scan")
+		})
+	}
 }
