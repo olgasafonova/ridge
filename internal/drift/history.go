@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+
+	"github.com/olgasafonova/ridge/internal/model"
 )
 
 // GitLogEntry holds parsed git log data.
@@ -16,13 +18,21 @@ type GitLogEntry struct {
 
 // HistoryEntry represents architecture state at a specific git commit.
 type HistoryEntry struct {
-	Ref                 string `json:"ref"`
-	Date                string `json:"date"`
-	Message             string `json:"message"`
-	NodeCount           int    `json:"node_count"`
-	EdgeCount           int    `json:"edge_count"`
-	Topology            string `json:"topology"`
-	ChangesFromPrevious int    `json:"changes_from_previous"`
+	Ref       string `json:"ref"`
+	Date      string `json:"date"`
+	Message   string `json:"message"`
+	NodeCount int    `json:"node_count"`
+	EdgeCount int    `json:"edge_count"`
+	Topology  string `json:"topology"`
+	// ChangesFromPrevious is left out when this commit or the one before it was
+	// not scanned completely. The oldest entry has 0.
+	ChangesFromPrevious *int `json:"changes_from_previous,omitempty"`
+	// Coverage is set only when the scan stopped at a limit. The counts then
+	// cover the part that was scanned.
+	Coverage *model.ScanCoverage `json:"coverage,omitempty"`
+	// ScanError says why the commit could not be checked out or scanned. The
+	// counts are then 0 because nothing was counted.
+	ScanError string `json:"scan_error,omitempty"`
 }
 
 // GetSignificantCommits returns the N most recent non-merge commits.

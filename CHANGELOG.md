@@ -44,6 +44,9 @@ change tool arguments or result fields.
 ### Changed
 
 - `drift.Save` takes the scan's coverage as a fourth argument (nil allowed).
+- `arch_history` leaves `changes_from_previous` out when the commit or the one
+  before it was not scanned completely. Before, a commit that followed a failed
+  one was compared with the last commit that did scan.
 
 ### Fixed
 
@@ -53,6 +56,17 @@ change tool arguments or result fields.
   `arch_generate`. They now add a `scan_warning` and the scan's `coverage`. A
   complete scan returns what it did before. `arch_blast_radius` also says so
   when the target is not in the part that was scanned.
+- `arch_history` showed 0 nodes for a commit whose scan stopped at a limit. It
+  now keeps the counts of the scanned part and adds the scan's `coverage`. A
+  commit that could not be checked out or scanned carries a `scan_error`, so
+  neither looks like a commit without code.
+- `arch_snapshot` says in its reply when the scan was cut, with the same
+  `scan_warning` and `coverage`. The snapshot file already recorded it.
+- `arch_recommend` called with a repo alias read the server's working directory
+  to find service boundaries. It now reads the registered repo. The
+  recommendations are the same, because none of them use the boundaries.
+- A scan cut by a short `timeout_secs` was returned from the cache after
+  `timeout_secs` was raised. The timeout is now part of the cache key.
 
 ## [0.1.0] - 14-11-2026
 

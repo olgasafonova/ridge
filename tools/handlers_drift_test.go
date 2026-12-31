@@ -22,41 +22,38 @@ func initDriftTestRepo(t *testing.T) (repoPath, firstCommit string) {
 	t.Helper()
 	dir := t.TempDir()
 
-	git := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(),
-			"GIT_AUTHOR_NAME=test",
-			"GIT_AUTHOR_EMAIL=test@test.com",
-			"GIT_COMMITTER_NAME=test",
-			"GIT_COMMITTER_EMAIL=test@test.com",
-		)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v failed: %s: %v", args, string(out), err)
-		}
-	}
-
-	git("init")
-	git("checkout", "-b", "main")
+	runGit(t, dir, "init")
+	runGit(t, dir, "checkout", "-b", "main")
 
 	writeTestFile(t, dir, "go.mod", "module example.com/app\n\ngo 1.22\n")
 	writeTestFile(t, dir, "cmd/api/main.go", "package main\n\nfunc main() {}\n")
-	git("add", ".")
-	git("commit", "-m", "first commit")
-
-	out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
-	if err != nil {
-		t.Fatalf("git rev-parse failed: %v", err)
-	}
-	firstCommit = strings.TrimSpace(string(out))
+	runGit(t, dir, "add", ".")
+	runGit(t, dir, "commit", "-m", "first commit")
+	firstCommit = strings.TrimSpace(runGit(t, dir, "rev-parse", "HEAD"))
 
 	writeTestFile(t, dir, "internal/store/store.go", "package store\n\ntype Store struct{}\n")
-	git("add", ".")
-	git("commit", "-m", "second commit")
+	runGit(t, dir, "add", ".")
+	runGit(t, dir, "commit", "-m", "second commit")
 
 	return dir, firstCommit
+}
+
+// runGit runs a git command in dir as a test user and returns what it printed.
+func runGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(),
+		"GIT_AUTHOR_NAME=test",
+		"GIT_AUTHOR_EMAIL=test@test.com",
+		"GIT_COMMITTER_NAME=test",
+		"GIT_COMMITTER_EMAIL=test@test.com",
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v failed: %s: %v", args, string(out), err)
+	}
+	return string(out)
 }
 
 // writeDriftSnapshot saves a baseline snapshot inside repoPath and returns its

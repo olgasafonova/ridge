@@ -290,9 +290,11 @@ All scan tools accept optional parameters for handling large codebases:
 
 `arch_drift`, `arch_drift_explain` and `arch_history` take the same parameters and apply them to every ref or commit they scan, so the graphs they compare stay comparable.
 
-When a limit cuts a scan short, the result says so. `arch_scan` and `arch_focus` set `truncated: true`. `arch_dependencies`, `arch_blast_radius`, `arch_dataflow`, `arch_boundaries`, `arch_explain`, `arch_metrics`, `arch_recommend` and `arch_generate` add a `scan_warning` and a `coverage` block with `truncated: true`. In `arch_generate`, the separate top-level `truncated` means the diagram was cut to `max_chars`.
+When a limit cuts a scan short, the result says so. `arch_scan` and `arch_focus` set `truncated: true`. `arch_dependencies`, `arch_blast_radius`, `arch_dataflow`, `arch_boundaries`, `arch_explain`, `arch_metrics`, `arch_recommend`, `arch_generate` and `arch_snapshot` add a `scan_warning` and a `coverage` block with `truncated: true`. In `arch_generate`, the separate top-level `truncated` means the diagram was cut to `max_chars`.
 
-Sequential tool calls on the same path are cached for 30 seconds.
+In `arch_history`, each commit has its own scan. A commit whose scan was cut has a `coverage` block, and its counts cover only the scanned part. A commit that could not be checked out or scanned has a `scan_error`. `changes_from_previous` is left out when the commit or the one before it was not scanned completely.
+
+Sequential tool calls on the same path are cached for 5 minutes. A call with different scan parameters, `timeout_secs` included, scans again.
 
 ## Command-line scan
 
