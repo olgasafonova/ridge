@@ -39,7 +39,7 @@ func (h *HandlerRegistry) archDependencies(ctx context.Context, args ArchDepende
 		return nil, err
 	}
 
-	graph, _, err := h.scanPath(ctx, path, alias, args.ScanControl)
+	graph, err := h.scanPath(ctx, path, alias, args.ScanControl)
 	if err != nil {
 		return nil, fmt.Errorf("scanning codebase: %w", err)
 	}
@@ -163,7 +163,7 @@ func (h *HandlerRegistry) archBlastRadius(ctx context.Context, args ArchBlastRad
 		return nil, err
 	}
 
-	graph, _, err := h.scanPath(ctx, path, alias, args.ScanControl)
+	graph, err := h.scanPath(ctx, path, alias, args.ScanControl)
 	if err != nil {
 		return nil, fmt.Errorf("scanning codebase: %w", err)
 	}
