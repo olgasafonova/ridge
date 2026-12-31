@@ -156,7 +156,7 @@ FAILS WHEN: no baseline snapshot exists (run arch_snapshot first to create one),
 USE WHEN the user wants to compare architecture between git refs,
 like "how has the architecture changed since v1.0?"
 For comparing against a saved baseline snapshot, use arch_diff instead.
-Scans both refs and reports differences, plus coverage: files analyzed and failed on each side, and whether the diff is directly comparable. A file that parses on one ref and fails on the other shows up as removed or added components; coverage.reasons names that case.
+Scans both refs and reports differences, plus coverage: files analyzed and failed on each side, and whether the diff is directly comparable. A file that parses on one ref and fails on the other shows up as removed or added components, and so does code past the point where a scan stopped at a limit; coverage.reasons names both cases.
 WHY: Checks out each ref independently, scans both, and diffs the resulting architecture graphs. Works with any valid git ref (branch name, tag, commit SHA).
 FAILS WHEN: directory is not a git repository, specified git ref doesn't exist (check branch/tag names with git branch -a or git tag).`,
 		Category: "drift",

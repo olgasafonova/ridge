@@ -331,7 +331,7 @@ func (h *HandlerRegistry) scanCommitInto(ctx context.Context, c commitScan, r *s
 		return
 	}
 	defer cleanup()
-	scanned, err := h.scanner.ScanWithOptions(ctx, worktree, c.opts)
+	scanned, err := h.scanWithTopology(ctx, worktree, c.opts)
 	if err != nil && !errors.Is(err, scanner.ErrLimitReached) {
 		r.entry.ScanError = "scan failed: " + err.Error()
 		return

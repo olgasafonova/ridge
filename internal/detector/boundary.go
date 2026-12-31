@@ -2,6 +2,7 @@
 package detector
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -82,13 +83,20 @@ var boundarySkipDirs = map[string]bool{
 
 // DetectBoundaries walks a directory tree and identifies service/module boundaries.
 func DetectBoundaries(rootPath string) (*BoundaryResult, error) {
+	return DetectBoundariesContext(context.Background(), rootPath)
+}
+
+// DetectBoundariesContext is DetectBoundaries for a caller with a time limit.
+// Once ctx is done it stops and returns the error of ctx without a result,
+// because the markers from part of a tree can point to the wrong topology.
+func DetectBoundariesContext(ctx context.Context, rootPath string) (*BoundaryResult, error) {
 	absRoot, err := filepath.Abs(rootPath)
 	if err != nil {
 		return nil, err
 	}
 
 	root := projectRoot(absRoot)
-	markers, err := root.collectMarkers()
+	markers, err := root.collectMarkers(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -132,11 +140,13 @@ type projectRoot string
 
 // collectMarkers walks the tree once and returns every project-level marker
 // we recognize: per-language manifests, container files, workspace configs,
-// k8s manifests, and cmd/* subdirectories.
-func (root projectRoot) collectMarkers() (*boundaryMarkers, error) {
+// k8s manifests, and cmd/* subdirectories. It stops when ctx is done.
+func (root projectRoot) collectMarkers(ctx context.Context) (*boundaryMarkers, error) {
 	m := &boundaryMarkers{}
 	err := filepath.WalkDir(string(root), func(path string, d os.DirEntry, walkErr error) error {
 		switch {
+		case ctx.Err() != nil:
+			return ctx.Err()
 		case walkErr != nil:
 			return nil
 		case d.IsDir():
